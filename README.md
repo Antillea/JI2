@@ -152,7 +152,7 @@ git remote add origin https://github.com/<你的账号>/<仓库名>.git
 git push -u origin main
 ```
 
-- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**：含玻璃拟态 Web 控制台的最新构建 run 52070568590 中 `test-and-bins`（gofmt/vet/单测 + 三平台交叉编译）与 `firmware` 均 success，固件 6,553,876 字节）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
+- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**：含 Web 控制台的最新构建 run 52070568590 中 `test-and-bins`（gofmt/vet/单测 + 三平台交叉编译）与 `firmware` 均 success，固件 6,553,876 字节）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
 - 要同时出 Wi-Fi 版本：Actions → `build` → **Run workflow**（`workflow_dispatch`），一次会跑 `firmware` 和 `firmware-wifi` 两个 job。
 - 首次 push 推的是 HTTPS 时需要 GitHub 登录凭据（Windows Git Credential Manager 会弹窗，或用 PAT / SSH key）。注意不要把任何 token 写进仓库文件。
 - Workflow 里只读权限（`contents: read`），不上传 release、不写回仓库。每次 run 的日志会包含 `make info` 的真实默认包列表，可直接核对精简包名单和体积。
@@ -224,7 +224,7 @@ ssh root@192.168.77.1 '
 
 - **默认只监听 :80 且只允许私网/环回来源**（`192.168.0.0/16`、`10/8`、`172.16/12`、`fc00::/7`、链路本地、`127/8`），公网来源直接 403；需要改端口用 `mtun web -listen`。
 - **鉴权**：`/etc/shadow` 里的 SHA-512 crypt 哈希在进程内校验（`go-crypt`，不再依赖 shell 的 `mkpasswd`）；登录成功发 `mtunweb` 会话 Cookie（`HttpOnly; SameSite=Strict`，12 小时滑动过期）；所有非 GET 接口要求 `X-CSRF-Token` 头与会话绑定；同一 IP 连续失败 5 次锁定 60 秒并叠加 400 ms 延迟；改密码后踢掉其它会话。
-- **界面**：Argon 风格的玻璃拟态外壳——深蓝极光渐变背景、毛玻璃卡片、渐变强调色、图标化统计卡、页面切换与悬停微动效；右上角可切换 **浅色 / 深色主题**（`localStorage` 记住选择，首次跟随系统 `prefers-color-scheme`，由 `/theme.js` 在首屏绘制前写入 `data-theme` 避免闪烁），页面标题随当前页更新；≤860px 侧栏变为抽屉，≤560px 卡片单列。全部为纯 CSS 渐变与内联 SVG，无外部字体/图片/JS 依赖，也不增加固件包。
+- **界面**：朴素的后台控制台风格——纯色背景、扁平卡片、细边框、单一蓝色强调色、等宽数字，无渐变/毛玻璃/发光等装饰；右上角可切换 **浅色 / 深色主题**（`localStorage` 记住选择，首次跟随系统 `prefers-color-scheme`，由 `/theme.js` 在首屏绘制前写入 `data-theme` 避免闪烁），页面标题随当前页更新。**布局自适应铺满**：内容区不再限制 `max-width`，宽屏下统计卡四列并排、双栏卡片各占一半；≤1240px 双栏折叠为单栏，≤1020px 统计卡两列，≤860px 侧栏变为抽屉、顶栏压缩，≤560px 统计卡单列、表单单列。全部为纯 CSS 与内联 SVG，无外部字体/图片/JS 依赖，也不增加固件包。
 - **前端零依赖、无内联脚本**：`webui/index.html + app.css + theme.js + app.js + favicon.svg` 用原生 JS 和 DOM API 构建（不用 `innerHTML` 拼用户数据），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
 - **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到 **3.93 MB**（相比纯隧道版只多约 1.1 MB），启动后常驻 RSS 约 8 MB。
 - **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。

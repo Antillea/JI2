@@ -93,12 +93,13 @@ go test ./...
 /usr/bin/mtun                     dist/mtun-linux-mipsle  (0755，内嵌 Web 控制台)
 /etc/init.d/mtun                  procd 服务，占位符 KEY/SERVER 时拒绝启动
 /etc/init.d/mtunweb               procd 服务：mtun web -listen :80（仅 LAN 的控制台）
+/etc/init.d/mtunmac               S15 启动：固定 eth0/WAN MAC 为 36:ca:30:99:0b:39，并确保 wan/wan6 配置了 macaddr
 /etc/init.d/mtunwifi              每次启动确保无线配置存在：首次按真实 phy 生成并写默认 SSID/密码
 /etc/mtun.conf                    0600，SERVER/KEY 占位符（刷后填）
 /etc/hotplug.d/iface/90-mtun      WAN 重拨后重建策略路由
 /usr/local/sbin/mtun-netup.sh     table 100/200 + ip rule + MSS + fw4 zone
 /etc/uci-defaults/99-mtun         首启：强制 LAN IP、enable 服务、收紧权限
-/etc/config/network               switch VLAN（LAN=口1/4，WAN=口0）、LAN 192.168.77.1、WAN DHCP、wan6 DHCPv6
+/etc/config/network               switch VLAN（LAN=口1/4，WAN=口0）、LAN 192.168.77.1、WAN DHCP、wan6 DHCPv6、固定 WAN MAC
 /etc/config/dhcp                  dnsmasq：DHCPv4 + 无上游 resolv，DNS 走 1.1.1.1/1.0.0.1（经隧道）
 /etc/config/firewall              lan/wan 两个 zone，mtun0 纳入 wan（masq），放行 WAN ICMPv6
 /etc/config/system                主机名 mtun、Asia/Shanghai、NTP
@@ -128,12 +129,12 @@ EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 要点：
 
 - **第一口登录**：刷完接 LAN 口（对应交换芯片 port 1 / 4 的那两个网口），浏览器打开 `http://192.168.77.1/` 或用 `ssh root@192.168.77.1`，账号 `root`，密码 `admin`，进去先改密码（Web「系统」页或 `passwd`）。改了 LAN 口/线序不通时，看是不是插到了 WAN 口。
-- **Wi-Fi 默认值（每次启动兜底）**：`/etc/init.d/mtunwifi`（START=90，启动链接 `S90mtunwifi` 已预置在固件里）每次开机检查 `/etc/config/wireless`：没有 radio 时用 `/sbin/wifi config` 按真实 phy 生成 `radio0`（2.4G rt2800soc）和 `radio1`（5G mt76x0e），再把默认 SSID `OpenWrt` 改成 `MTUN` / `MTUN-5G`、密码 `mtun8888`（WPA2-PSK/AES）、`disabled=0`、国家码 `CN`，提交后 `wifi reload`。已经配置过（SSID 不是 `OpenWrt`）的无线配置不会被改动。**为什么不用 uci-defaults 兜底**：用 Breed 保留旧 overlay 刷机时，旧 overlay 里已执行过的 `/etc/uci-defaults/99-mtun` whiteout 会挡住新固件里的同名文件，首启脚本不会再跑，所以服务启动链接（`S90mtunwifi`、`S96mtunweb`、`S99mtun`）也在构建时直接预置。刷机后可在 Web「网络」页修改 SSID、密码或单独关闭某个频段（保存后执行 `wifi reload`，无线客户端会短暂重连）。
+- **Wi-Fi 默认值（每次启动兜底）**：`/etc/init.d/mtunwifi`（START=90，启动链接 `S90mtunwifi` 已预置在固件里）每次开机检查 `/etc/config/wireless`：没有 radio 时用 `/sbin/wifi config` 按真实 phy 生成 `radio0`（2.4G rt2800soc）和 `radio1`（5G mt76x0e），再把默认 SSID `OpenWrt` 改成 `MTUN` / `MTUN-5G`、密码 `mtun8888`（WPA2-PSK/AES）、`disabled=0`、国家码 `CN`，提交后 `wifi reload`。已经配置过（SSID 不是 `OpenWrt`）的无线配置不会被改动。**为什么不用 uci-defaults 兜底**：用 Breed 保留旧 overlay 刷机时，旧 overlay 里已执行过的 `/etc/uci-defaults/99-mtun` whiteout 会挡住新固件里的同名文件，首启脚本不会再跑，所以服务启动链接（`S15mtunmac`、`S90mtunwifi`、`S96mtunweb`、`S99mtun`）也在构建时直接预置。刷机后可在 Web「网络」页修改 SSID、密码或单独关闭某个频段（保存后执行 `wifi reload`，无线客户端会短暂重连）。
 - **KEY 不烤进镜像**：`/etc/mtun.conf` 是占位符，init 检测到占位符会记日志并保持空闲，不会出现「隧道没起但路由已黑」。填好 `SERVER`（VPS 的 IPv6 字面量 + 端口）和同一把 KEY 后 `/etc/init.d/mtun restart`。
 - **underlay 必须真的有 IPv6**：WAN 只配 IPv4 DHCP 是不够的，`wan6` 要在 `eth0.2` 上通过 DHCPv6/RA 拿到全球 IPv6，否则 mtun 拨不上 `[VPS-v6]:8443`。刷完先跑 `ip -6 addr show dev eth0.2` 和 `ip -6 route` 确认有全球地址和默认路由；上游光猫不给 IPv6 时先让光猫桥接/放行 IPv6。
 - **LAN IPv4-only**：`lan` 不配 IPv6、不跑 RA/DHCPv6 服务，客户端不会有全球 v6 地址，不存在 v6 直连泄漏面。无线客户端桥接进同一个 `lan`，同样只有 IPv4，出站走 mtun 隧道。
-- **不烤 MAC 与无线 phy path**：MAC 由 `bdinfo`/factory 分区在启动时自动读；无线配置在首启按实际 phy 生成，不把 `path`/`phy` 写死在镜像里。`FILES=` 只会落在 squashfs，刷机时 Breed 只写固件区并**保留 Bootloader + EEPROM**。动手前按 Padavan 的 mtd 编号整片备份。OpenWrt 的 DTS 分区是 `u-boot 0x30000 / hw_panic 0x10000 / factory 0x10000 / firmware 0xf70000@0x50000 / oem / bdinfo / backup`，`IMAGE_SIZE 15808k`。
-- **体积（实测）**：带 Wi-Fi 与内嵌 Web 控制台的 `sysupgrade.bin` 为 **7,733,524 字节（≈7.38 MiB）**，SHA256 `0dfb5e8b…b05f`，共 **111 个包**（含 `wpad-basic-mbedtls`/`hostapd-common`/`wifi-scripts`/`iw`/`wireless-regdb`/`kmod-mt76x0e`/`kmod-rt2800-soc`，无 LuCI/uhttpd/rpcd/usb/ppp/odhcpd）；相比上一版无 Wi-Fi 的 6,553,876 字节（76 包）多约 1.18 MB。实机 `/overlay` 可用约 8 MB 以上，空间仍充足。
+- **固定 WAN MAC（必读）**：HC5761 的 factory 分区没有有效的出厂 MAC，内核每次启动都会给 `eth0` 随机分配一个 MAC；这会导致 DHCP 租约变化、IPv6 EUI-64 地址变化，并使上级路由按 MAC 的 IPv6 放行规则失效（隧道随即握手失败、LAN 没出口）。固件通过两层固定为 **`36:ca:30:99:0b:39`**：默认 `/etc/config/network` 的 `wan` / `wan6` 都写了 `option macaddr`；`/etc/init.d/mtunmac`（START=15，早于 `S20network`）每次启动时 `ip link set dev eth0 address` 固定基接口（`eth0.1`/`eth0.2`/`br-lan` 由 netifd 随后创建并继承），若 overlay 里旧配置缺 `macaddr` 会补写并 `uci commit network`。如果上级路由器改了 IPv6 放行白名单，必须同步改这个 MAC 以及网络配置里的 `macaddr`。无线 phy `path` 仍不写死，首启按实际 phy 生成；`FILES=` 只会落在 squashfs，刷机时 Breed 只写固件区并**保留 Bootloader + EEPROM**。动手前按 Padavan 的 mtd 编号整片备份。OpenWrt 的 DTS 分区是 `u-boot 0x30000 / hw_panic 0x10000 / factory 0x10000 / firmware 0xf70000@0x50000 / oem / bdinfo / backup`，`IMAGE_SIZE 15808k`。
+- **体积（实测）**：带 Wi-Fi 与内嵌 Web 控制台的 `sysupgrade.bin` 为 **7,733,524 字节（≈7.38 MiB）**，SHA256 `97633dbc…66b5`（固定 MAC 构建，run 52090349328），共 **111 个包**（含 `wpad-basic-mbedtls`/`hostapd-common`/`wifi-scripts`/`iw`/`wireless-regdb`/`kmod-mt76x0e`/`kmod-rt2800-soc`，无 LuCI/uhttpd/rpcd/usb/ppp/odhcpd）；相比上一版无 Wi-Fi 的 6,553,876 字节（76 包）多约 1.18 MB。实机 `/overlay` 可用约 8 MB 以上，空间仍充足。
 - 脚本会在构建前 `make info PROFILE=hiwifi_hc5761` 打印真实默认包列表；如果 `-包名` 与实际不符（只是没删掉，不会报错）以那份列表为准调整 `STRIP`。
 
 ## 用 GitHub Actions 云端编译（本机没有 Linux 时）
@@ -153,7 +154,7 @@ git remote add origin https://github.com/<你的账号>/<仓库名>.git
 git push -u origin main
 ```
 
-- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**：带 Wi-Fi 的最新构建 run 52074368431 中 `test-and-bins`（gofmt/vet/单测 + 三平台交叉编译）与 `firmware` 均 success，固件 7,733,524 字节）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
+- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**：带 Wi-Fi 的最新构建 run 52090349328 中 `test-and-bins`（gofmt/vet/单测 + 三平台交叉编译）与 `firmware` 均 success，固件 7,733,524 字节，含固定 WAN MAC）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
 - 默认构建已含 Wi-Fi；需要不带无线驱动的最简镜像时本地执行 `KEEP_WIFI=0 sh deploy/build-firmware.sh`。
 - 首次 push 推的是 HTTPS 时需要 GitHub 登录凭据（Windows Git Credential Manager 会弹窗，或用 PAT / SSH key）。注意不要把任何 token 写进仓库文件。
 - Workflow 里只读权限（`contents: read`），不上传 release、不写回仓库。每次 run 的日志会包含 `make info` 的真实默认包列表，可直接核对精简包名单和体积。
@@ -346,6 +347,6 @@ mtun/
 ├── dist/                   已编译产物（mipsle / amd64 / arm64）
 └── deploy/
     ├── build-firmware.sh   ImageBuilder 一键把 mtun 打进 HC5761 固件（Linux x86_64）
-    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d（mtun、mtunweb、mtunwifi）、mtun.conf、netup、hotplug、uci-defaults、etc/config/*、shadow
+    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d（mtun、mtunweb、mtunwifi、mtunmac）、mtun.conf、netup、hotplug、uci-defaults、etc/config/*、shadow
     └── vps/                mtun.service、mtun-vps-netup.sh、server.env.example
 ```

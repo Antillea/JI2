@@ -130,7 +130,7 @@ EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 - **underlay 必须真的有 IPv6**：WAN 只配 IPv4 DHCP 是不够的，`wan6` 要在 `eth0.2` 上通过 DHCPv6/RA 拿到全球 IPv6，否则 mtun 拨不上 `[VPS-v6]:8443`。刷完先跑 `ip -6 addr show dev eth0.2` 和 `ip -6 route` 确认有全球地址和默认路由；上游光猫不给 IPv6 时先让光猫桥接/放行 IPv6。
 - **LAN IPv4-only**：`lan` 不配 IPv6、不跑 RA/DHCPv6 服务，客户端不会有全球 v6 地址，不存在 v6 直连泄漏面。
 - **不烤 MAC/Wi-Fi 配置**：MAC 由 `bdinfo`/factory 分区在启动时自动读；`FILES=` 只会落在 squashfs，刷机时 Breed 只写固件区并**保留 Bootloader + EEPROM**。动手前按 Padavan 的 mtd 编号整片备份。OpenWrt 的 DTS 分区是 `u-boot 0x30000 / hw_panic 0x10000 / factory 0x10000 / firmware 0xf70000@0x50000 / oem / bdinfo / backup`，`IMAGE_SIZE 15808k`。
-- **体积**：极简 profile 大约 5–6 MB，加上 2.8 MB mtun 后 sysupgrade 预计 7–9 MB，在 15 MB 固件区内，overlay 还剩几个 MB。
+- **体积（实测）**：GitHub Actions 构建出的 `sysupgrade.bin` 为 **6,226,196 字节（≈5.94 MiB）**，已包含 2.8 MB 的 mtun，共 76 个包；在 15 MB 固件区内，空间充足。
 - 脚本会在构建前 `make info PROFILE=hiwifi_hc5761` 打印真实默认包列表；如果 `-包名` 与实际不符（只是没删掉，不会报错）以那份列表为准调整 `STRIP`。
 
 ## 用 GitHub Actions 云端编译（本机没有 Linux 时）
@@ -151,7 +151,7 @@ git remote add origin https://github.com/<你的账号>/<仓库名>.git
 git push -u origin main
 ```
 
-- 推送后打开仓库 **Actions** 页，等 `build` 跑完（首次约 3–5 分钟，ImageBuilder 47 MB 有缓存），在该次 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`。
+- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**，run 52063415205：`test-and-bins` 与 `firmware` 均 success，固件 6.0 MB）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
 - 要同时出 Wi-Fi 版本：Actions → `build` → **Run workflow**（`workflow_dispatch`），一次会跑 `firmware` 和 `firmware-wifi` 两个 job。
 - 首次 push 推的是 HTTPS 时需要 GitHub 登录凭据（Windows Git Credential Manager 会弹窗，或用 PAT / SSH key）。注意不要把任何 token 写进仓库文件。
 - Workflow 里只读权限（`contents: read`），不上传 release、不写回仓库。每次 run 的日志会包含 `make info` 的真实默认包列表，可直接核对精简包名单和体积。

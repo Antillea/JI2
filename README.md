@@ -86,7 +86,7 @@ go test ./...
 
 **mtun 不进 OpenWrt 的包构建系统**：它是 `CGO_ENABLED=0` 的静态 Go 二进制，直接交叉编译后用 ImageBuilder 的 `FILES=` 原样塞进固件 rootfs，OpenWrt 侧只需要补 `kmod-tun`（虚构 tun 设备）和 `ip-full`（策略路由/ip rule）两个官方包；内核、驱动、固件本身不必自己编译。VPS 侧的程序与固件完全无关。
 
-`deploy/build-firmware.sh` 生成的是**只做隧道**的极简镜像：LAN 固定 `192.168.77.1`、WAN 走 DHCP、LAN 仅 IPv4。
+`deploy/build-firmware.sh` 生成的是**隧道网关**极简镜像：LAN 固定 `192.168.77.1`、WAN 走 DHCP、LAN 仅 IPv4，并默认保留 2.4G/5G Wi-Fi 发射（给手机等无线设备用）。
 
 ```
 固件 rootfs 内                    来源 / 作用
@@ -96,7 +96,7 @@ go test ./...
 /etc/mtun.conf                    0600，SERVER/KEY 占位符（刷后填）
 /etc/hotplug.d/iface/90-mtun      WAN 重拨后重建策略路由
 /usr/local/sbin/mtun-netup.sh     table 100/200 + ip rule + MSS + fw4 zone
-/etc/uci-defaults/99-mtun         首启：强制 LAN IP、enable 服务、收紧权限
+/etc/uci-defaults/99-mtun         首启：强制 LAN IP、生成无线配置（默认 SSID/密码）、enable 服务、收紧权限
 /etc/config/network               switch VLAN（LAN=口1/4，WAN=口0）、LAN 192.168.77.1、WAN DHCP、wan6 DHCPv6
 /etc/config/dhcp                  dnsmasq：DHCPv4 + 无上游 resolv，DNS 走 1.1.1.1/1.0.0.1（经隧道）
 /etc/config/firewall              lan/wan 两个 zone，mtun0 纳入 wan（masq），放行 WAN ICMPv6
@@ -108,30 +108,31 @@ go test ./...
 在 Linux x86_64（WSL2 / 容器 / 虚拟机）执行：
 
 ```bash
-sh deploy/build-firmware.sh              # 默认极简：无 LuCI / 无 Wi-Fi / 无 USB / 无 PPPoE
-KEEP_WIFI=1 sh deploy/build-firmware.sh  # 还需要 2.4G/5G 无线时才用
+sh deploy/build-firmware.sh              # 默认：带 2.4G/5G Wi-Fi；无 LuCI / 无 USB / 无 PPPoE
+KEEP_WIFI=0 sh deploy/build-firmware.sh  # 更极简：连无线驱动也不带
 EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 ```
 
 默认会从 profile 包里剔除（`-包名` 过滤，实际名单以脚本里 `make info` 打印为准）：
 
 - **管理面**：`luci*`、`uhttpd`、`rpcd` → 不装 LuCI/uhttpd/rpcd；管理界面改由 `mtun` 内嵌的极简 Web 控制台提供（`mtun web`，只监听 :80，仅 LAN 可访问）
-- **无线**：`wpad-basic-mbedtls`、`hostapd-common`、`kmod-rt2800-soc`（MT7620 内置 2.4G）、`kmod-mt76x0e`（5G MT7610E），无线驱动和 hostapd 都不装，硬件无线直接不启用（`swconfig` 保留，交换机 VLAN 需要它）
+- **无线**：**默认保留** `wpad-basic-mbedtls`、`hostapd-common`、`wifi-scripts`、`iw`、`wireless-regdb`、`kmod-mac80211`/`kmod-cfg80211`、`kmod-rt2800-soc`（MT7620 内置 2.4G）、`kmod-mt76x0e`（5G MT7610E）及 `kmod-crypto-*` 等依赖；`KEEP_WIFI=0` 时整组剔除（`swconfig` 始终保留，交换机 VLAN 需要它）
 - **外设**：`kmod-usb-core/kmod-usb2/kmod-usb-ohci`、`kmod-mmc-mtk`（USB/SD 槽用不上）
 - **IPv6 服务端**：`odhcpd-ipv6only`（LAN 不下发 v6，只有 WAN 的 `odhcp6c` 作为隧道 underlay 保留）
 - **拨号**：`ppp`、`ppp-mod-pppoe`（WAN 是 DHCP 用不到）
-- `kmod-nft-offload`（不开 flow offloading）
+- `kmod-nft-offload`（在剔除列表里但会被依赖拉回，仍占 3 个小包；配置未启用 flow offloading）
 
-只额外加 `kmod-tun ip-full`。开机常驻只剩：`procd`、`ubusd`、`netifd`、`udhcpc`/`odhcp6c`（WAN 租约）、`firewall4(nftables)`、`dnsmasq`、`dropbear`、`mtun`（+3s 一次的 netup 看门狗）、`mtun web`（内嵌控制台，约 8 MB RSS）、`sysntpd`；没有 LuCI/uhttpd、Wi-Fi、RA、PPP。
+只额外加 `kmod-tun ip-full`。开机常驻服务：`procd`、`ubusd`、`netifd`、`udhcpc`/`odhcp6c`（WAN 租约）、`firewall4(nftables)`、`dnsmasq`、`dropbear`、`wpad`（hostapd，2.4G+5G AP）、`mtun`（+3s 一次的 netup 看门狗）、`mtun web`（内嵌控制台，约 8 MB RSS）、`sysntpd`；没有 LuCI/uhttpd、RA、PPP。
 
 要点：
 
 - **第一口登录**：刷完接 LAN 口（对应交换芯片 port 1 / 4 的那两个网口），浏览器打开 `http://192.168.77.1/` 或用 `ssh root@192.168.77.1`，账号 `root`，密码 `admin`，进去先改密码（Web「系统」页或 `passwd`）。改了 LAN 口/线序不通时，看是不是插到了 WAN 口。
+- **Wi-Fi 默认值（首次开机）**：`99-mtun` 在首启调用 `wifi config` 按真实 phy 生成 `radio0`（2.4G rt2800soc）和 `radio1`（5G mt76x0e），再写入默认配置：SSID 为 `MTUN` / `MTUN-5G`，密码均为 `mtun8888`（WPA2-PSK/AES），国家码 `CN`，双频默认启用。刷机后可在 Web「网络」页修改 SSID、密码或单独关闭某个频段（保存后执行 `wifi reload`，无线客户端会短暂重连）。如果保留的 `/etc/config/wireless` 已存在则不会覆盖。
 - **KEY 不烤进镜像**：`/etc/mtun.conf` 是占位符，init 检测到占位符会记日志并保持空闲，不会出现「隧道没起但路由已黑」。填好 `SERVER`（VPS 的 IPv6 字面量 + 端口）和同一把 KEY 后 `/etc/init.d/mtun restart`。
 - **underlay 必须真的有 IPv6**：WAN 只配 IPv4 DHCP 是不够的，`wan6` 要在 `eth0.2` 上通过 DHCPv6/RA 拿到全球 IPv6，否则 mtun 拨不上 `[VPS-v6]:8443`。刷完先跑 `ip -6 addr show dev eth0.2` 和 `ip -6 route` 确认有全球地址和默认路由；上游光猫不给 IPv6 时先让光猫桥接/放行 IPv6。
-- **LAN IPv4-only**：`lan` 不配 IPv6、不跑 RA/DHCPv6 服务，客户端不会有全球 v6 地址，不存在 v6 直连泄漏面。
-- **不烤 MAC/Wi-Fi 配置**：MAC 由 `bdinfo`/factory 分区在启动时自动读；`FILES=` 只会落在 squashfs，刷机时 Breed 只写固件区并**保留 Bootloader + EEPROM**。动手前按 Padavan 的 mtd 编号整片备份。OpenWrt 的 DTS 分区是 `u-boot 0x30000 / hw_panic 0x10000 / factory 0x10000 / firmware 0xf70000@0x50000 / oem / bdinfo / backup`，`IMAGE_SIZE 15808k`。
-- **体积（实测）**：含内嵌 Web 控制台的 `sysupgrade.bin` 为 **6,553,876 字节（≈6.25 MiB）**，SHA256 `839f2d78…8390`，仍是 76 个包（`kmod-tun` + `ip-full`，无 LuCI/uhttpd/wpad/mt76）；相比不含 Web 的 6,226,196 字节只多 320 KB（squashfs 对 3.93 MB 的 mipsle 二进制压缩得很好）。实机 `/overlay` 可用约 9.5 MB，空间充足。
+- **LAN IPv4-only**：`lan` 不配 IPv6、不跑 RA/DHCPv6 服务，客户端不会有全球 v6 地址，不存在 v6 直连泄漏面。无线客户端桥接进同一个 `lan`，同样只有 IPv4，出站走 mtun 隧道。
+- **不烤 MAC 与无线 phy path**：MAC 由 `bdinfo`/factory 分区在启动时自动读；无线配置在首启按实际 phy 生成，不把 `path`/`phy` 写死在镜像里。`FILES=` 只会落在 squashfs，刷机时 Breed 只写固件区并**保留 Bootloader + EEPROM**。动手前按 Padavan 的 mtd 编号整片备份。OpenWrt 的 DTS 分区是 `u-boot 0x30000 / hw_panic 0x10000 / factory 0x10000 / firmware 0xf70000@0x50000 / oem / bdinfo / backup`，`IMAGE_SIZE 15808k`。
+- **体积（实测）**：带 Wi-Fi 与内嵌 Web 控制台的 `sysupgrade.bin` 为 **7,733,524 字节（≈7.38 MiB）**，SHA256 `e6531fef…6600`，共 **111 个包**（含 `wpad-basic-mbedtls`/`hostapd-common`/`wifi-scripts`/`iw`/`wireless-regdb`/`kmod-mt76x0e`/`kmod-rt2800-soc`，无 LuCI/uhttpd/rpcd/usb/ppp/odhcpd）；相比上一版无 Wi-Fi 的 6,553,876 字节（76 包）多约 1.18 MB。实机 `/overlay` 可用约 8 MB 以上，空间仍充足。
 - 脚本会在构建前 `make info PROFILE=hiwifi_hc5761` 打印真实默认包列表；如果 `-包名` 与实际不符（只是没删掉，不会报错）以那份列表为准调整 `STRIP`。
 
 ## 用 GitHub Actions 云端编译（本机没有 Linux 时）
@@ -141,8 +142,7 @@ EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 | Job | 触发 | 产物 |
 |---|---|---|
 | `test-and-bins` | push 到 `main` / 手动 | `gofmt` + `go vet` + 单测；交叉编译 `mtun-linux-{mipsle,amd64,arm64}` |
-| `firmware` | push / 手动 | 默认极简固件（无 LuCI / 无 Wi-Fi / 无 PPPoE），artifact `firmware-hiwifi-hc5761-25.12.7` |
-| `firmware-wifi` | 仅手动触发 | 同一个构建但 `KEEP_WIFI=1`，artifact 带 `-wifi` 后缀 |
+| `firmware` | push / 手动 | 默认固件（带 2.4G/5G Wi-Fi；无 LuCI / 无 USB / 无 PPPoE），artifact `firmware-hiwifi-hc5761-25.12.7` |
 
 用法：
 
@@ -152,14 +152,15 @@ git remote add origin https://github.com/<你的账号>/<仓库名>.git
 git push -u origin main
 ```
 
-- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**：含 Web 控制台的最新构建 run 52071793986 中 `test-and-bins`（gofmt/vet/单测 + 三平台交叉编译）与 `firmware` 均 success，固件 6,553,876 字节）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
-- 要同时出 Wi-Fi 版本：Actions → `build` → **Run workflow**（`workflow_dispatch`），一次会跑 `firmware` 和 `firmware-wifi` 两个 job。
+- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**：带 Wi-Fi 的最新构建 run 52073610921 中 `test-and-bins`（gofmt/vet/单测 + 三平台交叉编译）与 `firmware` 均 success，固件 7,733,524 字节）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
+- 默认构建已含 Wi-Fi；需要不带无线驱动的最简镜像时本地执行 `KEEP_WIFI=0 sh deploy/build-firmware.sh`。
 - 首次 push 推的是 HTTPS 时需要 GitHub 登录凭据（Windows Git Credential Manager 会弹窗，或用 PAT / SSH key）。注意不要把任何 token 写进仓库文件。
 - Workflow 里只读权限（`contents: read`），不上传 release、不写回仓库。每次 run 的日志会包含 `make info` 的真实默认包列表，可直接核对精简包名单和体积。
 
 ## 路由器部署（OpenWrt 25.12）
 
 固件需要包含：`kmod-tun`、`ip-full`、`nftables`/`firewall4`（默认）、`dropbear`、`dnsmasq`。
+需要 Wi-Fi 时还要 `wpad-basic-mbedtls`、`hostapd-common`、`wifi-scripts`、`iw`、`wireless-regdb`、`kmod-mac80211`、`kmod-rt2800-soc`（2.4G）与 `kmod-mt76x0e`（5G，含 `kmod-mt76-core` 等依赖）。
 用 ImageBuilder 时把 `kmod-tun ip-full` 加进 `PACKAGES`。
 
 > 推荐直接用上面的 `deploy/build-firmware.sh` 一步出镜像。下面这条手工 scp 路线只适合**在已有 OpenWrt 上更新程序/脚本**：`deploy/openwrt/files/` 现在含整套 `/etc/config/*` 与 `/etc/shadow`，往正在跑的系统整目录覆盖会改掉它的网络/防火墙/密码，请只挑需要的文件传。
@@ -213,7 +214,7 @@ ssh root@192.168.77.1 '
 |---|---|
 | 概览 | 运行时间、内存/存储占用条、在线客户端数、WAN/wan6 状态、隧道状态（运行/PID/RSS、地址、策略路由、收发字节与实时速率、最后一条 `mtun:` 日志）、重启隧道等快捷操作；每 5 秒自动刷新 |
 | 隧道 | 编辑 `/etc/mtun.conf`（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口），保存后自动 `/etc/init.d/mtun restart`；生成新 PSK；停止/重启隧道；重新应用策略路由；运行诊断（解析服务器地址、查路由、经 `api.ipify.org` 等探测出口 IP，并标出是否走了策略路由） |
-| 网络 | 修改主机名、LAN IP/掩码、DHCP 起始/数量、上游 DNS（写 UCI 后 `reload_config`，LAN 变更前二次确认，变更后可用新地址访问）；查看 WAN/wan6 详情；重连 WAN |
+| 网络 | 修改主机名、LAN IP/掩码、DHCP 起始/数量、上游 DNS（写 UCI 后 `reload_config`，LAN 变更前二次确认，变更后可用新地址访问）；查看 WAN/wan6 详情；重连 WAN；配置 Wi-Fi（2.4G / 5G 各自的启用开关、SSID、密码，写 UCI 后 `wifi reload`，极简无无线固件下自动隐藏并给出提示） |
 | 客户端 | 合并 `/tmp/dhcp.leases` 与 `/proc/net/arp`，列出主机名、IP、MAC、在线状态、租约到期时间 |
 | 日志 | `logread` 实时查看（20–500 行可选、自动刷新、关键字过滤并高亮命中） |
 | 系统 | 修改 root 密码（同步 SSH 与 Web）；重启防火墙、dnsmasq、网络、隧道；设备信息（型号/固件/内核/架构/负载/内存/存储） |
@@ -226,9 +227,9 @@ ssh root@192.168.77.1 '
 - **鉴权**：`/etc/shadow` 里的 SHA-512 crypt 哈希在进程内校验（`go-crypt`，不再依赖 shell 的 `mkpasswd`）；登录成功发 `mtunweb` 会话 Cookie（`HttpOnly; SameSite=Strict`，12 小时滑动过期）；所有非 GET 接口要求 `X-CSRF-Token` 头与会话绑定；同一 IP 连续失败 5 次锁定 60 秒并叠加 400 ms 延迟；改密码后踢掉其它会话。
 - **界面**：朴素的后台控制台风格——纯色背景、扁平卡片、细边框、单一蓝色强调色、等宽数字，无渐变/毛玻璃/发光等装饰；右上角可切换 **浅色 / 深色主题**（`localStorage` 记住选择，首次跟随系统 `prefers-color-scheme`，由 `/theme.js` 在首屏绘制前写入 `data-theme` 避免闪烁），页面标题随当前页更新。**布局自适应铺满**：内容区不再限制 `max-width`，宽屏下统计卡四列并排、双栏卡片各占一半；≤1240px 双栏折叠为单栏，≤1020px 统计卡两列，≤860px 侧栏变为抽屉、顶栏压缩，≤560px 统计卡单列、表单单列。全部为纯 CSS 与内联 SVG，无外部字体/图片/JS 依赖，也不增加固件包。
 - **前端零依赖、无内联脚本**：`webui/index.html + app.css + theme.js + app.js + favicon.svg` 用原生 JS 和 DOM API 构建（不用 `innerHTML` 拼用户数据），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
-- **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到 **3.93 MB**（相比纯隧道版只多约 1.1 MB），启动后常驻 RSS 约 8 MB。
-- **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。
-- **单二进制内嵌**：`webui/` 改完重新 `go build` 即生效（`go test ./...` 覆盖配置校验、登录/CSRF/锁定、改密、网络保存、客户端/日志、静态资源头、mini HTTP/JSON/DNS 等）。
+- **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到 **4.00 MB**（相比纯隧道版只多约 1.2 MB），启动后常驻 RSS 约 8 MB。
+- **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET|POST /api/wireless`（读取 2.4G/5G 频段并保存 SSID/密码/启停，校验后 `uci commit wireless` + `/sbin/wifi reload`）、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。
+- **单二进制内嵌**：`webui/` 改完重新 `go build` 即生效（`go test ./...` 覆盖配置校验、登录/CSRF/锁定、改密、网络保存、无线读取/保存与校验、客户端/日志、静态资源头、mini HTTP/JSON/DNS 等）。
 - **未配置隧道时**：页面正常可用，顶部状态显示「隧道 未配置」，隧道页提示填写 SERVER 与 KEY（占位符不会被当成有效配置）。
 
 ## VPS 部署（systemd）
@@ -268,6 +269,8 @@ ip rule                             # 50: fwmark 0x66 lookup 100 / 100: lookup 2
 ip route show table 200             # default dev mtun0 metric 10 + unreachable metric 1000
 ip route show table 100             # WAN 默认路由副本
 nft list table ip mtun              # MSS clamp 规则
+iw dev                              # Wi-Fi：应看到 wlan0（2.4G）/ wlan1（5G）
+wifi status                         # 两个 iface 均为 up，SSID MTUN / MTUN-5G
 
 # LAN 客户端
 curl -4 https://ifconfig.me         # 应显示日本 VPS 的出口 IP
@@ -327,6 +330,7 @@ mtun/
 ├── platform_linux.go       TUN 创建与 ioctl 配置、SO_MARK、UDP dial
 ├── platform_other.go       非 Linux 桩（仅用于本机 go test / genkey）
 ├── web.go                  Web 控制台后端：登录/会话、配置、状态、探测、网络/客户端/日志/系统接口
+├── wifi.go                 Web 控制台无线接口：读取 UCI 频段/SSID/密码、保存并 wifi reload
 ├── httpsrv.go              极简 HTTP/1.1 服务端（替代 net/http，省 1 MB+）
 ├── jsonmini.go             极简 JSON 编解码（替代 encoding/json）
 ├── dnsmini.go              极简 HTTP GET 探测与 DNS A/AAAA 存根解析
@@ -341,6 +345,6 @@ mtun/
 ├── dist/                   已编译产物（mipsle / amd64 / arm64）
 └── deploy/
     ├── build-firmware.sh   ImageBuilder 一键把 mtun 打进 HC5761 固件（Linux x86_64）
-    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d（mtun、mtunweb）、mtun.conf、netup、hotplug、uci-defaults、etc/config/*、shadow
+    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d（mtun、mtunweb）、mtun.conf、netup、hotplug、uci-defaults（含首启 Wi-Fi 默认值）、etc/config/*、shadow
     └── vps/                mtun.service、mtun-vps-netup.sh、server.env.example
 ```

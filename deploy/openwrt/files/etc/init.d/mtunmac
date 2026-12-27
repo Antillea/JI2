@@ -1,0 +1,44 @@
+#!/bin/sh /etc/rc.common
+# /etc/init.d/mtunmac - pin the Ethernet/WAN MAC across reboots.
+#
+# The HC5761 has no valid factory MAC, so the kernel gives eth0 a new random
+# MAC on every boot. That changes the DHCP lease, the IPv6 EUI-64 address and
+# breaks the upstream IPv6 whitelist (the mtun tunnel then fails to handshake).
+# Keep the WAN MAC fixed so the upstream rule and the lease stay stable.
+#
+# Runs at START=15, before netifd (S20network) creates eth0.1/eth0.2/br-lan,
+# so the VLAN and bridge devices inherit the pinned address too.
+
+START=15
+
+MAC='36:ca:30:99:0b:39'
+
+ensure_config() {
+	changed=0
+	[ "$(uci -q get network.wan.macaddr)" = "$MAC" ] || {
+		uci -q set network.wan.macaddr="$MAC"
+		changed=1
+	}
+	[ "$(uci -q get network.wan6.macaddr)" = "$MAC" ] || {
+		uci -q set network.wan6.macaddr="$MAC"
+		changed=1
+	}
+	[ "$changed" = "1" ] && uci -q commit network
+	return 0
+}
+
+ensure_link() {
+	[ -e /sys/class/net/eth0/address ] || return 0
+	[ "$(cat /sys/class/net/eth0/address 2>/dev/null)" = "$MAC" ] && return 0
+	ip link set dev eth0 address "$MAC" 2>/dev/null || true
+	return 0
+}
+
+start() {
+	ensure_config
+	ensure_link
+}
+
+boot() {
+	start
+}

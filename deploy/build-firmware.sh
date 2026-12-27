@@ -52,6 +52,7 @@ install -m 0755 "$ROOT/dist/mtun-linux-mipsle" "$STAGE/usr/bin/mtun"
 chmod 0755 "$STAGE/etc/init.d/mtun" \
 	"$STAGE/etc/init.d/mtunweb" \
 	"$STAGE/etc/init.d/mtunwifi" \
+	"$STAGE/etc/init.d/mtunmac" \
 	"$STAGE/usr/local/sbin/mtun-netup.sh" \
 	"$STAGE/etc/hotplug.d/iface/90-mtun" \
 	"$STAGE/etc/uci-defaults/99-mtun"
@@ -61,6 +62,7 @@ chmod 0600 "$STAGE/etc/mtun.conf" "$STAGE/etc/shadow"
 # overlay, where the whiteout of the consumed /etc/uci-defaults/99-mtun hides
 # the new first-boot script, so services must not depend on "enable" from it.
 mkdir -p "$STAGE/etc/rc.d"
+ln -sf ../init.d/mtunmac "$STAGE/etc/rc.d/S15mtunmac"
 ln -sf ../init.d/mtunwifi "$STAGE/etc/rc.d/S90mtunwifi"
 ln -sf ../init.d/mtunweb "$STAGE/etc/rc.d/S96mtunweb"
 ln -sf ../init.d/mtun "$STAGE/etc/rc.d/S99mtun"

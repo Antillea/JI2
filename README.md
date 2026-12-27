@@ -133,6 +133,29 @@ EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 - **体积**：极简 profile 大约 5–6 MB，加上 2.8 MB mtun 后 sysupgrade 预计 7–9 MB，在 15 MB 固件区内，overlay 还剩几个 MB。
 - 脚本会在构建前 `make info PROFILE=hiwifi_hc5761` 打印真实默认包列表；如果 `-包名` 与实际不符（只是没删掉，不会报错）以那份列表为准调整 `STRIP`。
 
+## 用 GitHub Actions 云端编译（本机没有 Linux 时）
+
+仓库里已经带了 `.github/workflows/build.yml`，不需要本地装 Go、WSL 或 ImageBuilder：
+
+| Job | 触发 | 产物 |
+|---|---|---|
+| `test-and-bins` | push 到 `main` / 手动 | `gofmt` + `go vet` + 单测；交叉编译 `mtun-linux-{mipsle,amd64,arm64}` |
+| `firmware` | push / 手动 | 默认极简固件（无 LuCI / 无 Wi-Fi / 无 PPPoE），artifact `firmware-hiwifi-hc5761-25.12.7` |
+| `firmware-wifi` | 仅手动触发 | 同一个构建但 `KEEP_WIFI=1`，artifact 带 `-wifi` 后缀 |
+
+用法：
+
+```bash
+# 本目录已经 git init 并提交（分支 main），只需在 GitHub 新建一个空仓库，然后：
+git remote add origin https://github.com/<你的账号>/<仓库名>.git
+git push -u origin main
+```
+
+- 推送后打开仓库 **Actions** 页，等 `build` 跑完（首次约 3–5 分钟，ImageBuilder 47 MB 有缓存），在该次 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`。
+- 要同时出 Wi-Fi 版本：Actions → `build` → **Run workflow**（`workflow_dispatch`），一次会跑 `firmware` 和 `firmware-wifi` 两个 job。
+- 首次 push 推的是 HTTPS 时需要 GitHub 登录凭据（Windows Git Credential Manager 会弹窗，或用 PAT / SSH key）。注意不要把任何 token 写进仓库文件。
+- Workflow 里只读权限（`contents: read`），不上传 release、不写回仓库。每次 run 的日志会包含 `make info` 的真实默认包列表，可直接核对精简包名单和体积。
+
 ## 路由器部署（OpenWrt 25.12）
 
 固件需要包含：`kmod-tun`、`ip-full`、`nftables`/`firewall4`（默认）、`dropbear`、`dnsmasq`。

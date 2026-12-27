@@ -133,7 +133,7 @@ EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 - **underlay 必须真的有 IPv6**：WAN 只配 IPv4 DHCP 是不够的，`wan6` 要在 `eth0.2` 上通过 DHCPv6/RA 拿到全球 IPv6，否则 mtun 拨不上 `[VPS-v6]:8443`。刷完先跑 `ip -6 addr show dev eth0.2` 和 `ip -6 route` 确认有全球地址和默认路由；上游光猫不给 IPv6 时先让光猫桥接/放行 IPv6。
 - **LAN IPv4-only**：`lan` 不配 IPv6、不跑 RA/DHCPv6 服务，客户端不会有全球 v6 地址，不存在 v6 直连泄漏面。无线客户端桥接进同一个 `lan`，同样只有 IPv4，出站走 mtun 隧道。
 - **不烤 MAC 与无线 phy path**：MAC 由 `bdinfo`/factory 分区在启动时自动读；无线配置在首启按实际 phy 生成，不把 `path`/`phy` 写死在镜像里。`FILES=` 只会落在 squashfs，刷机时 Breed 只写固件区并**保留 Bootloader + EEPROM**。动手前按 Padavan 的 mtd 编号整片备份。OpenWrt 的 DTS 分区是 `u-boot 0x30000 / hw_panic 0x10000 / factory 0x10000 / firmware 0xf70000@0x50000 / oem / bdinfo / backup`，`IMAGE_SIZE 15808k`。
-- **体积（实测）**：带 Wi-Fi 与内嵌 Web 控制台的 `sysupgrade.bin` 为 **7,733,524 字节（≈7.38 MiB）**，SHA256 `e6531fef…6600`，共 **111 个包**（含 `wpad-basic-mbedtls`/`hostapd-common`/`wifi-scripts`/`iw`/`wireless-regdb`/`kmod-mt76x0e`/`kmod-rt2800-soc`，无 LuCI/uhttpd/rpcd/usb/ppp/odhcpd）；相比上一版无 Wi-Fi 的 6,553,876 字节（76 包）多约 1.18 MB。实机 `/overlay` 可用约 8 MB 以上，空间仍充足。
+- **体积（实测）**：带 Wi-Fi 与内嵌 Web 控制台的 `sysupgrade.bin` 为 **7,733,524 字节（≈7.38 MiB）**，SHA256 `0dfb5e8b…b05f`，共 **111 个包**（含 `wpad-basic-mbedtls`/`hostapd-common`/`wifi-scripts`/`iw`/`wireless-regdb`/`kmod-mt76x0e`/`kmod-rt2800-soc`，无 LuCI/uhttpd/rpcd/usb/ppp/odhcpd）；相比上一版无 Wi-Fi 的 6,553,876 字节（76 包）多约 1.18 MB。实机 `/overlay` 可用约 8 MB 以上，空间仍充足。
 - 脚本会在构建前 `make info PROFILE=hiwifi_hc5761` 打印真实默认包列表；如果 `-包名` 与实际不符（只是没删掉，不会报错）以那份列表为准调整 `STRIP`。
 
 ## 用 GitHub Actions 云端编译（本机没有 Linux 时）
@@ -153,7 +153,7 @@ git remote add origin https://github.com/<你的账号>/<仓库名>.git
 git push -u origin main
 ```
 
-- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**：带 Wi-Fi 的最新构建 run 52073610921 中 `test-and-bins`（gofmt/vet/单测 + 三平台交叉编译）与 `firmware` 均 success，固件 7,733,524 字节）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
+- 仓库为 `https://github.com/Antillea/JI2`（`main` 已推送并**实测构建成功**：带 Wi-Fi 的最新构建 run 52074368431 中 `test-and-bins`（gofmt/vet/单测 + 三平台交叉编译）与 `firmware` 均 success，固件 7,733,524 字节）。推送后打开 **Actions** 页，在 run 页面底部 **Artifacts** 下载 `firmware-hiwifi-hc5761-25.12.7.zip`，解压得到 `*-sysupgrade.bin`、`.manifest`、`sha256sums`；首次约 2 分钟（第二次起 ImageBuilder 缓存命中更快）。
 - 默认构建已含 Wi-Fi；需要不带无线驱动的最简镜像时本地执行 `KEEP_WIFI=0 sh deploy/build-firmware.sh`。
 - 首次 push 推的是 HTTPS 时需要 GitHub 登录凭据（Windows Git Credential Manager 会弹窗，或用 PAT / SSH key）。注意不要把任何 token 写进仓库文件。
 - Workflow 里只读权限（`contents: read`），不上传 release、不写回仓库。每次 run 的日志会包含 `make info` 的真实默认包列表，可直接核对精简包名单和体积。

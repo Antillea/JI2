@@ -18,6 +18,8 @@ REL=${REL:-25.12.7}
 TARGET=ramips/mt7620
 PROFILE=hiwifi_hc5761
 WORK=${WORK:-$ROOT/.ib}
+# the tarball extracts to openwrt-imagebuilder-$REL-$(echo $TARGET | tr / -).Linux-x86_64
+IB_DIR="$WORK/openwrt-imagebuilder-$REL-$(echo "$TARGET" | tr / -).Linux-x86_64"
 STAGE="$WORK/files"
 OUT="$ROOT/dist/firmware-$REL"
 EXTRA_PACKAGES=${EXTRA_PACKAGES:-}
@@ -54,15 +56,15 @@ chmod 0755 "$STAGE/etc/init.d/mtun" \
 chmod 0600 "$STAGE/etc/mtun.conf" "$STAGE/etc/shadow"
 
 # ---- 2. fetch ImageBuilder (once) -------------------------------------------
-if [ ! -d "$WORK/openwrt-imagebuilder-$REL" ]; then
+if [ ! -d "$IB_DIR" ]; then
 	mkdir -p "$WORK"
-	url="https://downloads.openwrt.org/releases/$REL/targets/$TARGET/openwrt-imagebuilder-$REL-ramips-mt7620.Linux-x86_64.tar.zst"
+	url="https://downloads.openwrt.org/releases/$REL/targets/$TARGET/openwrt-imagebuilder-$REL-$(echo "$TARGET" | tr / -).Linux-x86_64.tar.zst"
 	echo "downloading $url"
 	curl -fL --retry 3 "$url" -o "$WORK/ib.tar.zst"
 	tar --use-compress-program=unzstd -xf "$WORK/ib.tar.zst" -C "$WORK"
 fi
 
-cd "$WORK/openwrt-imagebuilder-$REL"
+cd "$IB_DIR"
 
 # show the real default package list for this profile before building
 make info PROFILE="$PROFILE" | sed -n '/Packages:/,/SupportedDevices:/p'

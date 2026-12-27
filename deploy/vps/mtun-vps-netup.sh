@@ -27,10 +27,10 @@ elif command -v nft >/dev/null 2>&1; then
 	nft 'add chain ip mtun post { type nat hook postrouting priority 110; policy accept; }' 2>/dev/null
 	nft flush chain ip mtun post 2>/dev/null
 	nft add rule ip mtun post oifname "$OUT" ip saddr 10.8.0.0/24 masquerade
-	nft 'add chain ip mtun fwd { type filter hook forward priority 0; policy accept; }' 2>/dev/null
-	nft flush chain ip mtun fwd 2>/dev/null
-	nft add rule ip mtun fwd iifname "$TUN" oifname "$OUT" accept
-	nft add rule ip mtun fwd iifname "$OUT" oifname "$TUN" ct state established,related accept
+	nft 'add chain ip mtun mtunfwd { type filter hook forward priority 0; policy accept; }' 2>/dev/null
+	nft flush chain ip mtun mtunfwd 2>/dev/null
+	nft add rule ip mtun mtunfwd iifname "$TUN" oifname "$OUT" accept
+	nft add rule ip mtun mtunfwd iifname "$OUT" oifname "$TUN" ct state established,related accept
 else
 	echo "mtun-vps-netup: neither iptables nor nft found"
 	exit 1

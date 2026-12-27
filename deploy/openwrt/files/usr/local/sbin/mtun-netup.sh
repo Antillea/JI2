@@ -46,6 +46,13 @@ fi
 
 # ---- tunnel table 200 -------------------------------------------------------
 LAN_NET=$(ip -4 route show dev "$LAN" scope link 2>/dev/null | awk 'NR==1{print $1}')
+# keep the WAN link's own subnet on the local wire (upstream router UI / DNS),
+# but no default route there: everything else must go through the tunnel
+WANDEV=$(echo "$DEF" | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+if [ -n "$WANDEV" ]; then
+	WAN_NET=$(ip -4 route show table main dev "$WANDEV" scope link 2>/dev/null | awk 'NR==1{print $1}')
+	[ -n "$WAN_NET" ] && ip route replace "$WAN_NET" dev "$WANDEV" table 200 2>/dev/null
+fi
 ip route replace 10.8.0.0/24 dev "$TUN" table 200 2>/dev/null
 [ -n "$LAN_NET" ] && ip route replace "$LAN_NET" dev "$LAN" table 200 2>/dev/null
 ip route replace default dev "$TUN" metric 10 table 200

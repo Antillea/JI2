@@ -1,0 +1,279 @@
+# mtun — 极简加密 IP 隧道（TUN over UDP）
+
+为「极路由2（MT7620A / 128MB / 16MB）→ 日本 VPS」设计的自研隧道，一个静态二进制同时
+扮演客户端（路由器）和服务端（VPS）。
+
+- **传输**：UDP（外层走 IPv6 到 VPS），内层承载原始 IPv4 包
+- **加密**：ChaCha20-Poly1305（RFC 8439），每方向独立密钥，64-bit 计数器 nonce；
+  自带 `internal/soft` 纯 Go 实现（展开轮 ChaCha20 + 5×26-bit limb Poly1305），
+  规避 Go 标准库在 mipsle 上回退到 64-bit 通用慢路径的问题
+- **握手**：1-RTT，PSK + 双向随机数，HMAC-SHA256 认证，密钥由握手随机数派生
+- **抗重放**：2048 位滑动窗口
+- **热路径零分配**：每方向一个预分配缓冲区，`Seal/Open` 原地加解密
+- **内存**：真机实测 VmRSS ≈ **2.2–2.3 MB / 进程**（idle），包处理路径无堆分配
+- **二进制**：2.4–2.8 MB（stripped）；mipsle 版为纯 Go 静态链接，无 cgo / 无 libc 依赖
+- **性能（真机实测，MT7620A 580MHz）**：1360B 包 Seal+Open 475µs（标准库为 848µs，约 1.8×）；
+  密码学上限 ≈ **23 Mbps 双向对称 / 44 Mbps 单向下载主导**
+
+## 协议
+
+握手（UDP）：
+
+```
+C -> S  Hello : [0x01][client_rand 16][HMAC(psk,"mtun-v1-hello"|client_rand)[:16]]         33 B
+S -> C  Reply : [0x02][client_rand 16][server_rand 16][HMAC(psk,"mtun-v1-reply"|cr|sr)[:16]] 49 B
+```
+
+派生：`key_c2s = HMAC(psk, "mtun-v1-c2s"|cr|sr)`，`key_s2c = HMAC(psk, "mtun-v1-s2c"|cr|sr)`。
+握手不校验时间戳，因此路由器时钟未同步也能立即建链；时钟全由隧道内 NTP 自行校准。
+
+数据包：
+
+```
+[0x03][0 0 0][counter u64 BE][ciphertext + Poly1305 tag 16]
+nonce = 0x00000000 || counter
+```
+
+- 空载荷数据包 = keepalive（客户端每 8s 发一次，服务端原样加密回显）
+- 客户端 24s 未收到任何有效包 → 重新握手；服务端收到合法 Hello → 新会话替换旧会话
+- 服务端只接受当前会话 peer 地址的数据包
+
+> 安全边界：PSK 是静态的，不提供前向保密；KEY 泄漏等于隧道泄漏，请定期轮换。
+> 生成的 KEY 必须是 32 字节随机数的 base64（用 `mtun genkey`）。
+
+## 路由器侧数据流与路由
+
+```
+LAN 客户端 ──▶ br-lan ──(policy rule: lookup 200 / default dev mtun0)──▶ mtun0
+                                                                      │
+                                                        mtun client（UDP，SO_MARK=0x66）
+                                                                      │  rule prio 50: fwmark → table 100
+                                                                      ▼
+                                                       物理 WAN ──▶ 日本 VPS（UDP :8443）
+                                                                      │
+                                                        mtun server ──▶ tun ──▶ MASQUERADE ──▶ Internet
+```
+
+- **table 100**：物理 WAN 的默认路由副本，只给打了 `SO_MARK` 的隧道外发 UDP 用
+- **table 200**：默认路由走 `mtun0` + LAN 前缀 + 一条 `unreachable default metric 1000`
+  兜底。mtun 重启/挂掉时路由消失会命中 unreachable → 丢包，**不会回落到 WAN 直连泄漏**
+- **rule**：`50: fwmark 0x66 lookup 100`，`100: lookup 200`
+- **fw4**：脚本把 `mtun0` 加入 `wan` zone（获得 `lan→wan` forward 接受 + masq）
+- **MSS clamp**：独立 nft 表 `ip mtun` 在 forward/mangle 钩子上把进隧道的 SYN MSS 设为 `MTU-40`
+- DNS：把 dnsmasq 上游改成 `1.1.1.1 / 8.8.8.8`（`noresolv=1`），它们会经隧道由日本出口去解析
+
+## 构建
+
+需要 Go ≥ 1.24（本仓库用 1.27.5 验证）。
+
+```bash
+export GOPROXY=https://goproxy.cn,direct
+
+# 路由器：MIPS32r2 小端，软浮点，静态链接
+GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 \
+  go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/mtun-linux-mipsle .
+
+# VPS（按需选 amd64 / arm64）
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+  go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/mtun-linux-amd64 .
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+  go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/mtun-linux-arm64 .
+
+go test ./...
+```
+
+## 固件内编译（ImageBuilder）
+
+**mtun 不进 OpenWrt 的包构建系统**：它是 `CGO_ENABLED=0` 的静态 Go 二进制，直接交叉编译后用 ImageBuilder 的 `FILES=` 原样塞进固件 rootfs，OpenWrt 侧只需要补 `kmod-tun`（虚构 tun 设备）和 `ip-full`（策略路由/ip rule）两个官方包；内核、驱动、固件本身不必自己编译。VPS 侧的程序与固件完全无关。
+
+`deploy/build-firmware.sh` 生成的是**只做隧道**的极简镜像：LAN 固定 `192.168.77.1`、WAN 走 DHCP、LAN 仅 IPv4。
+
+```
+固件 rootfs 内                    来源 / 作用
+/usr/bin/mtun                     dist/mtun-linux-mipsle  (0755)
+/etc/init.d/mtun                  procd 服务，占位符 KEY/SERVER 时拒绝启动
+/etc/mtun.conf                    0600，SERVER/KEY 占位符（刷后填）
+/etc/hotplug.d/iface/90-mtun      WAN 重拨后重建策略路由
+/usr/local/sbin/mtun-netup.sh     table 100/200 + ip rule + MSS + fw4 zone
+/etc/uci-defaults/99-mtun         首启：强制 LAN IP、enable 服务、收紧权限
+/etc/config/network               switch VLAN（LAN=口1/4，WAN=口0）、LAN 192.168.77.1、WAN DHCP、wan6 DHCPv6
+/etc/config/dhcp                  dnsmasq：DHCPv4 + 无上游 resolv，DNS 走 1.1.1.1/1.0.0.1（经隧道）
+/etc/config/firewall              lan/wan 两个 zone，mtun0 纳入 wan（masq），放行 WAN ICMPv6
+/etc/config/system                主机名 mtun、Asia/Shanghai、NTP
+/etc/config/dropbear              SSH（22）
+/etc/shadow                       0600，root 初始密码 admin（SHA-512 hash）
+```
+
+在 Linux x86_64（WSL2 / 容器 / 虚拟机）执行：
+
+```bash
+sh deploy/build-firmware.sh              # 默认极简：无 LuCI / 无 Wi-Fi / 无 USB / 无 PPPoE
+KEEP_WIFI=1 sh deploy/build-firmware.sh  # 还需要 2.4G/5G 无线时才用
+EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
+```
+
+默认会从 profile 包里剔除（`-包名` 过滤，实际名单以脚本里 `make info` 打印为准）：
+
+- **管理面**：`luci*`、`uhttpd`、`rpcd` → 不跑 Web/rpcd，省内存也少两个常驻进程
+- **无线**：`wpad-basic-mbedtls`、`hostapd-common`、`kmod-rt2800-soc`（MT7620 内置 2.4G）、`kmod-mt76x0e`（5G MT7610E），无线驱动和 hostapd 都不装，硬件无线直接不启用（`swconfig` 保留，交换机 VLAN 需要它）
+- **外设**：`kmod-usb-core/kmod-usb2/kmod-usb-ohci`、`kmod-mmc-mtk`（USB/SD 槽用不上）
+- **IPv6 服务端**：`odhcpd-ipv6only`（LAN 不下发 v6，只有 WAN 的 `odhcp6c` 作为隧道 underlay 保留）
+- **拨号**：`ppp`、`ppp-mod-pppoe`（WAN 是 DHCP 用不到）
+- `kmod-nft-offload`（不开 flow offloading）
+
+只额外加 `kmod-tun ip-full`。开机常驻只剩：`procd`、`ubusd`、`netifd`、`udhcpc`/`odhcp6c`（WAN 租约）、`firewall4(nftables)`、`dnsmasq`、`dropbear`、`mtun`（+3s 一次的 netup 看门狗）、`sysntpd`；没有 Web、Wi-Fi、RA、PPP。
+
+要点：
+
+- **第一口登录**：刷完接 LAN 口（对应交换芯片 port 1 / 4 的那两个网口），`ssh root@192.168.77.1`，密码 `admin`，进去先 `passwd`。改了 LAN 口/线序不通时，看是不是插到了 WAN 口。
+- **KEY 不烤进镜像**：`/etc/mtun.conf` 是占位符，init 检测到占位符会记日志并保持空闲，不会出现「隧道没起但路由已黑」。填好 `SERVER`（VPS 的 IPv6 字面量 + 端口）和同一把 KEY 后 `/etc/init.d/mtun restart`。
+- **underlay 必须真的有 IPv6**：WAN 只配 IPv4 DHCP 是不够的，`wan6` 要在 `eth0.2` 上通过 DHCPv6/RA 拿到全球 IPv6，否则 mtun 拨不上 `[VPS-v6]:8443`。刷完先跑 `ip -6 addr show dev eth0.2` 和 `ip -6 route` 确认有全球地址和默认路由；上游光猫不给 IPv6 时先让光猫桥接/放行 IPv6。
+- **LAN IPv4-only**：`lan` 不配 IPv6、不跑 RA/DHCPv6 服务，客户端不会有全球 v6 地址，不存在 v6 直连泄漏面。
+- **不烤 MAC/Wi-Fi 配置**：MAC 由 `bdinfo`/factory 分区在启动时自动读；`FILES=` 只会落在 squashfs，刷机时 Breed 只写固件区并**保留 Bootloader + EEPROM**。动手前按 Padavan 的 mtd 编号整片备份。OpenWrt 的 DTS 分区是 `u-boot 0x30000 / hw_panic 0x10000 / factory 0x10000 / firmware 0xf70000@0x50000 / oem / bdinfo / backup`，`IMAGE_SIZE 15808k`。
+- **体积**：极简 profile 大约 5–6 MB，加上 2.8 MB mtun 后 sysupgrade 预计 7–9 MB，在 15 MB 固件区内，overlay 还剩几个 MB。
+- 脚本会在构建前 `make info PROFILE=hiwifi_hc5761` 打印真实默认包列表；如果 `-包名` 与实际不符（只是没删掉，不会报错）以那份列表为准调整 `STRIP`。
+
+## 路由器部署（OpenWrt 25.12）
+
+固件需要包含：`kmod-tun`、`ip-full`、`nftables`/`firewall4`（默认）、`dropbear`、`dnsmasq`。
+用 ImageBuilder 时把 `kmod-tun ip-full` 加进 `PACKAGES`。
+
+> 推荐直接用上面的 `deploy/build-firmware.sh` 一步出镜像。下面这条手工 scp 路线只适合**在已有 OpenWrt 上更新程序/脚本**：`deploy/openwrt/files/` 现在含整套 `/etc/config/*` 与 `/etc/shadow`，往正在跑的系统整目录覆盖会改掉它的网络/防火墙/密码，请只挑需要的文件传。
+
+```bash
+# 1. 传文件
+scp dist/mtun-linux-mipsle          root@192.168.77.1:/usr/bin/mtun
+scp -r deploy/openwrt/files/*        root@192.168.77.1:/
+
+# 2. 权限
+ssh root@192.168.77.1 '
+  chmod +x /usr/bin/mtun /etc/init.d/mtun /usr/local/sbin/mtun-netup.sh /etc/hotplug.d/iface/90-mtun
+'
+
+# 3. 生成密钥（记下来，两边用同一把）
+ssh root@192.168.77.1 '/usr/bin/mtun genkey'
+
+# 4. 编辑 /etc/mtun.conf 填入 SERVER 与 KEY
+
+# 5. 启动并开机自启
+ssh root@192.168.77.1 '
+  /etc/init.d/mtun enable
+  /etc/init.d/mtun start
+'
+
+# 6. DNS 全部走隧道（可选但推荐，避免使用运营商 DNS）
+ssh root@192.168.77.1 '
+  uci set dhcp.@dnsmasq[0].noresolv=1
+  uci -q delete dhcp.@dnsmasq[0].server
+  uci add_list dhcp.@dnsmasq[0].server=1.1.1.1
+  uci add_list dhcp.@dnsmasq[0].server=8.8.8.8
+  uci commit dhcp && /etc/init.d/dnsmasq restart
+'
+```
+
+`mtun` 运行时需要 root（创建 tun、SO_MARK、改路由），procd 默认以 root 启动。
+
+## VPS 部署（systemd）
+
+```bash
+scp dist/mtun-linux-amd64            root@VPS:/usr/local/bin/mtun
+scp deploy/vps/mtun.service          root@VPS:/etc/systemd/system/mtun.service
+scp deploy/vps/mtun-vps-netup.sh     root@VPS:/usr/local/sbin/mtun-vps-netup.sh
+ssh root@VPS '
+  chmod +x /usr/local/bin/mtun /usr/local/sbin/mtun-vps-netup.sh
+  mkdir -p /etc/mtun
+  cat > /etc/mtun/server.env <<EOF
+LISTEN=:8443
+KEY=<与路由器相同的 base64 KEY>
+TUN=mtun0
+ADDR=10.8.0.2/24
+MTU=1360
+EOF
+  chmod 600 /etc/mtun/server.env
+  systemctl daemon-reload
+  systemctl enable --now mtun
+  systemctl status mtun --no-pager
+'
+```
+
+注意：
+- 云厂商安全组 / 防火墙放行 **UDP 8443**（如只用 IPv6 入站，仅放行 IPv6 即可）
+- `ListenUDP("udp", ":8443")` 在 Linux 上是双栈（`[::]:8443` 同时收 IPv4 映射地址）
+- 脚本用 `iptables`（存在时）或 `nft` 添加 `10.8.0.0/24` 的 MASQUERADE 与 FORWARD 放行
+
+## 验证清单
+
+```bash
+# 路由器
+logread | grep mtun                 # 应看到 session established with server ...
+ip rule                             # 50: fwmark 0x66 lookup 100 / 100: lookup 200
+ip route show table 200             # default dev mtun0 metric 10 + unreachable metric 1000
+ip route show table 100             # WAN 默认路由副本
+nft list table ip mtun              # MSS clamp 规则
+
+# LAN 客户端
+curl -4 https://ifconfig.me         # 应显示日本 VPS 的出口 IP
+curl -6 https://ifconfig.me         # 应失败（LAN 不下发 IPv6，无泄漏面）
+
+# WAN 侧确认没有明文旁路（在路由器上抓物理 WAN 口）
+tcpdump -ni <wan-if> udp port 8443   # 正常加密封装
+tcpdump -ni <wan-if> tcp             # 除隧道 UDP 外不应有客户端流量
+```
+
+## 真机实测（MT7620A / MIPS 24KEc 580MHz，Padavan 3.4 内核上直接跑 mipsle 二进制）
+
+单包 1360 字节，数字为路由器上实测（`go test -c` 交叉编译的测试程序）：
+
+| 项目 | 耗时/包 | 吞吐 |
+|---|---|---|
+| 标准库 `x/crypto/chacha20poly1305` Seal+Open | 848 µs | 1.60 MB/s（≈12.8 Mbps 双向） |
+| **本实现 `internal/soft` Seal+Open** | **475 µs** | **2.86 MB/s（≈23 Mbps 双向 / ≈44 Mbps 单向）** |
+| 其中：标准库 ChaCha20 流 | 273–292 µs | 4.7–5.0 MB/s |
+| 其中：手写展开 ChaCha20 流（20 轮） | 137 µs | 9.9 MB/s |
+| 其中：标准库 Poly1305（1376B） | 134–144 µs | 9.5–10.2 MB/s |
+| 其中：手写 32-bit Poly1305（1376B） | 81–88 µs | 15.6–17.0 MB/s |
+| 标准库 AES-128-GCM（对照） | 1670 µs | 0.81 MB/s（纯 Go 表查表，更慢） |
+| 进程 VmRSS / 二进制大小 | — | 2.2–2.3 MB / 2.8 MB |
+
+> 密码学上限由单核 CPU 决定；加上 TUN/UDP 系统调用与调度后，实际端到端吞吐预计
+> 在 15–40 Mbps 量级（取决于流量方向，下载主导更接近上限），**最终端到端数字需接上
+> VPS 后用 iperf3 实测**。这也基本是 580MHz MIPS 软加密的物理量级（ss-libev/WireGuard
+> 在同类硬件上大致同一档）。要再往上走只有两条路：TUN GSO 批量收发，或把加密热路径
+> 换成 C/asm（需要 OpenWrt musl 交叉工具链）。
+
+复现方法见 `cmd/cryptobench`（对照基准）与 `mtun_test.go` 里的 `BenchmarkSealOpen`。
+
+## 调优与已知限制（v1）
+
+| 项 | 说明 |
+|---|---|
+| 吞吐预期 | 密码学实测上限 ≈ 23 Mbps 双向对称 / 44 Mbps 单向；端到端预计 15–40 Mbps，需接 VPS 后用 iperf3 实测 |
+| 下一步优化 1 | TUN `IFF_VNET_HDR` + GSO/TSO 大包合并（OpenWrt 6.x 内核支持），把每包 2 次 syscall 降一个数量级 |
+| 下一步优化 2 | `recvmmsg/sendmmsg` 批量收发 UDP；继续手写 MIPS 汇编 ChaCha20 可再提密码学上限 |
+| 传输 | 仅 UDP；若 ISP 对 UDP 限速/丢包，换端口（443/53）或走 IPv6 通常改善 |
+| 双栈 | 隧道内只承载 IPv4（LAN 也只发 IPv4，方案 A）；VPS 出口访问 v4/v6 目标均可 |
+| 多客户端 | 当前服务端单会话（一个路由器）；多台设备请每台一对 KEY/端口 |
+| 平台 | 仅 Linux（路由器和 VPS）；Windows 下仅可 `genkey` 与跑单测 |
+| 内核缓冲 | 路由器可加 `sysctl -w net.core.rmem_max=1048576 net.core.wmem_max=1048576` 让 1MB socket buffer 生效 |
+| 防火墙共存 | 路由器上不要开 software flow offloading（会绕过策略路由/MSS） |
+| 安全 | 静态 PSK、无前向保密；握手不校验时间戳（故意，避免路由器时钟未同步时死锁） |
+
+## 目录
+
+```
+mtun/
+├── main.go                 CLI / 角色分发
+├── crypto.go               握手、密钥派生（调用 internal/soft）
+├── session.go              会话状态、抗重放窗口
+├── tunnel.go               txLoop / clientRx / serverRx
+├── platform_linux.go       TUN 创建与 ioctl 配置、SO_MARK、UDP dial
+├── platform_other.go       非 Linux 桩（仅用于本机 go test / genkey）
+├── mtun_test.go            协议与窗口单测
+├── internal/soft/          32 位友好的纯 Go ChaCha20-Poly1305（RFC 8439）
+├── cmd/cryptobench/        算法吞吐对照基准（非固件组成部分）
+├── dist/                   已编译产物（mipsle / amd64 / arm64）
+└── deploy/
+    ├── build-firmware.sh   ImageBuilder 一键把 mtun 打进 HC5761 固件（Linux x86_64）
+    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d、mtun.conf、netup、hotplug、uci-defaults、etc/config/*、shadow
+    └── vps/                mtun.service、mtun-vps-netup.sh、server.env.example
+```

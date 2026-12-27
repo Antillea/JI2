@@ -1,0 +1,232 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"log"
+	"net"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	helloRetryInterval = 700 * time.Millisecond
+	helloMaxTries      = 5
+	livenessPoll       = 500 * time.Millisecond
+	maxRxPacket        = 2048
+)
+
+type sendFunc func(pkt []byte, s *session) error
+
+// sealData encrypts payload in place after dstPrefix and fills the 12-byte header.
+// dstPrefix must be buf[:headerSize] with capacity for ciphertext+tag.
+func sealData(s *session, dstPrefix, payload []byte) []byte {
+	ctr := s.nextCtr()
+	var nonce [12]byte
+	binary.BigEndian.PutUint64(nonce[4:], ctr)
+	out := s.tx.Seal(dstPrefix[:headerSize], nonce[:], payload, nil)
+	out[0] = msgData
+	out[1], out[2], out[3] = 0, 0, 0
+	binary.BigEndian.PutUint64(out[4:headerSize], ctr)
+	return out
+}
+
+// openData authenticates and decrypts a data packet, updating the replay window.
+func openData(s *session, pkt []byte) ([]byte, bool) {
+	if len(pkt) < headerSize+tagSize || pkt[0] != msgData {
+		return nil, false
+	}
+	ctr := binary.BigEndian.Uint64(pkt[4:headerSize])
+	if !s.rxWin.Check(ctr) {
+		return nil, false
+	}
+	var nonce [12]byte
+	binary.BigEndian.PutUint64(nonce[4:], ctr)
+	pt, err := s.rx.Open(pkt[headerSize:headerSize], nonce[:], pkt[headerSize:], nil)
+	if err != nil {
+		return nil, false
+	}
+	s.rxWin.Commit(ctr)
+	return pt, true
+}
+
+// txLoop moves packets from the tun device into the tunnel.
+// One preallocated buffer is reused for the whole lifetime of the process.
+func txLoop(st *atomic.Pointer[session], tunFd, mtu int, keepalive time.Duration, send sendFunc) error {
+	buf := make([]byte, headerSize+mtu+tagSize)
+	lastSend := time.Now()
+	for {
+		readable, err := tunWait(tunFd, 1000)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		if readable {
+			n, rerr := tunRead(tunFd, buf[headerSize:headerSize+mtu])
+			if rerr != nil {
+				return rerr
+			}
+			if n <= 0 {
+				continue
+			}
+			s := st.Load()
+			if s == nil {
+				continue
+			}
+			out := sealData(s, buf[:headerSize], buf[headerSize:headerSize+n])
+			_ = send(out, s)
+			lastSend = now
+			continue
+		}
+		if keepalive > 0 && now.Sub(lastSend) >= keepalive {
+			s := st.Load()
+			if s != nil {
+				var kb [headerSize + tagSize]byte
+				out := sealData(s, kb[:headerSize], nil)
+				_ = send(out, s)
+				lastSend = now
+			}
+		}
+	}
+}
+
+// clientRx owns all client-side handshake and receive state.
+func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd int, keepalive time.Duration) {
+	rxBuf := make([]byte, maxRxPacket)
+	var (
+		cr        [randSize]byte
+		pending   bool
+		tries     int
+		nextHello time.Time
+		lastRecv  time.Time
+	)
+	deadAfter := keepalive*3 + 2*time.Second
+	if deadAfter < 5*time.Second {
+		deadAfter = 5 * time.Second
+	}
+
+	sendHello := func(now time.Time, fresh bool) {
+		if fresh {
+			if _, err := rand.Read(cr[:]); err != nil {
+				log.Fatalf("mtun: rand: %v", err)
+			}
+			tries = 0
+		}
+		_, _ = conn.Write(buildHello(psk, cr[:]))
+		pending = true
+		tries++
+		nextHello = now.Add(helloRetryInterval)
+	}
+
+	now := time.Now()
+	sendHello(now, true)
+
+	for {
+		s := st.Load()
+		var dl time.Time
+		if s == nil {
+			dl = nextHello
+		} else {
+			dl = now.Add(livenessPoll)
+		}
+		_ = conn.SetReadDeadline(dl)
+		n, err := conn.Read(rxBuf)
+		now = time.Now()
+		if err == nil {
+			switch {
+			case rxBuf[0] == msgReply && n == replyLen && pending && validReply(psk, rxBuf[:n], cr[:]):
+				sr := rxBuf[1+randSize : 1+2*randSize]
+				if ns, e := newSession(psk, cr[:], sr, false); e == nil {
+					st.Store(ns)
+					lastRecv = now
+					pending = false
+					tries = 0
+					log.Printf("mtun: session established with server %s", conn.RemoteAddr())
+				}
+			case rxBuf[0] == msgData:
+				if s != nil {
+					if pt, ok := openData(s, rxBuf[:n]); ok {
+						lastRecv = now
+						if len(pt) > 0 {
+							tunWrite(tunFd, pt)
+						}
+					}
+				}
+			}
+		} else {
+			var ne net.Error
+			if !errors.As(err, &ne) || !ne.Timeout() {
+				// e.g. ECONNREFUSED from an ICMP port-unreachable; avoid busy looping.
+				time.Sleep(50 * time.Millisecond)
+				now = time.Now()
+			}
+		}
+
+		if st.Load() == nil {
+			if !now.Before(nextHello) {
+				if tries >= helloMaxTries {
+					sendHello(now, true)
+				} else {
+					sendHello(now, false)
+				}
+			}
+		} else if now.Sub(lastRecv) > deadAfter {
+			st.Store(nil)
+			pending = false
+			sendHello(now, true)
+			log.Printf("mtun: session timed out, re-handshaking")
+		}
+	}
+}
+
+// serverRx handles hello handshakes, inbound data, and keepalive echoes.
+func serverRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd int) {
+	buf := make([]byte, maxRxPacket)
+	for {
+		n, src, err := conn.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			continue
+		}
+		if n < 1 {
+			continue
+		}
+		switch buf[0] {
+		case msgHello:
+			if n != helloLen || !validHello(psk, buf[:n]) {
+				continue
+			}
+			cr := make([]byte, randSize)
+			copy(cr, buf[1:1+randSize])
+			var sr [randSize]byte
+			if _, err := rand.Read(sr[:]); err != nil {
+				continue
+			}
+			s, err := newSession(psk, cr, sr[:], true)
+			if err != nil {
+				continue
+			}
+			s.peer = src
+			st.Store(s)
+			_, _ = conn.WriteToUDPAddrPort(buildReply(psk, cr, sr[:]), src)
+			log.Printf("mtun: session established with client %s", src)
+		case msgData:
+			s := st.Load()
+			if s == nil || s.peer != src {
+				continue
+			}
+			if pt, ok := openData(s, buf[:n]); ok {
+				if len(pt) == 0 {
+					var kb [headerSize + tagSize]byte
+					out := sealData(s, kb[:headerSize], nil)
+					_, _ = conn.WriteToUDPAddrPort(out, s.peer)
+					continue
+				}
+				tunWrite(tunFd, pt)
+			}
+		}
+	}
+}

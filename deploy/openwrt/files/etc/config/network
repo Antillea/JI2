@@ -1,0 +1,46 @@
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+	option ipaddr '127.0.0.1'
+	option netmask '255.0.0.0'
+
+# hiwifi_hc5761 switch (02_network): port 1 + 4 = LAN, port 0 = WAN, CPU = 6t
+config switch
+	option name 'switch0'
+	option reset '1'
+	option enable_vlan '1'
+
+config switch_vlan
+	option device 'switch0'
+	option vlan '1'
+	option ports '1 4 6t'
+
+config switch_vlan
+	option device 'switch0'
+	option vlan '2'
+	option ports '0 6t'
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'eth0.1'
+
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ipaddr '192.168.77.1'
+	option netmask '255.255.255.0'
+	# IPv4-only LAN (all traffic leaves through the mtun tunnel)
+	option delegate '0'
+
+config interface 'wan'
+	option device 'eth0.2'
+	option proto 'dhcp'
+
+# IPv6 only used as the underlay transport to the VPS
+config interface 'wan6'
+	option device 'eth0.2'
+	option proto 'dhcpv6'
+	option reqaddress 'try'
+	option reqprefix 'no'
+	option norelease '1'

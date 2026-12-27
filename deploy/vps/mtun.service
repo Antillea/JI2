@@ -1,0 +1,19 @@
+[Unit]
+Description=mtun encrypted IP tunnel server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/mtun/server.env
+ExecStart=/usr/local/bin/mtun server -l ${LISTEN} -k ${KEY} -tun ${TUN} -addr ${ADDR} -mtu ${MTU}
+ExecStartPost=/usr/local/sbin/mtun-vps-netup.sh
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+# Go runtime: keep memory tight on small VPS
+Environment=GOGC=50
+Environment=GOMEMLIMIT=32MiB
+
+[Install]
+WantedBy=multi-user.target

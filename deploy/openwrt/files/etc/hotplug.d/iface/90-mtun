@@ -1,0 +1,8 @@
+#!/bin/sh
+# /etc/hotplug.d/iface/90-mtun
+# Refresh underlay/tunnel routes whenever the physical WAN comes up.
+
+[ "$ACTION" = "ifup" ] || exit 0
+[ "$INTERFACE" = "wan" ] || exit 0
+
+( sleep 1; /usr/local/sbin/mtun-netup.sh once ) >/dev/null 2>&1 &

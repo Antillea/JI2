@@ -1,0 +1,35 @@
+#!/bin/sh /etc/rc.common
+# /etc/init.d/mtun - procd service for the mtun client on OpenWrt
+
+START=99
+STOP=10
+USE_PROCD=1
+
+. /etc/mtun.conf
+
+start_service() {
+	# refuse to run until /etc/mtun.conf has been filled in on the device
+	case "$KEY" in ""|*REPLACE*) logger -t mtun "KEY not set in /etc/mtun.conf, not starting"; return 0 ;; esac
+	case "$SERVER" in ""|*2001:db8*) logger -t mtun "SERVER not set in /etc/mtun.conf, not starting"; return 0 ;; esac
+
+	procd_open_instance mtun
+	procd_set_param command /usr/bin/mtun client -s "$SERVER" -k "$KEY" -tun "$TUN" -addr "$ADDR" -mtu "$MTU" -mark "$MARK"
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+
+	# keeps tun0 / policy routes / nft rules present across respawns and WAN changes
+	procd_open_instance watch
+	procd_set_param command /usr/local/sbin/mtun-netup.sh --watch
+	procd_set_param respawn 3600 5 0
+	procd_close_instance
+}
+
+stop_service() {
+	ip rule del priority 50 fwmark "$MARK" lookup 100 2>/dev/null
+	ip rule del priority 100 lookup 200 2>/dev/null
+	ip route flush table 100 2>/dev/null
+	ip route flush table 200 2>/dev/null
+	nft delete table ip mtun 2>/dev/null
+}

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs once on first boot after flashing (OpenWrt deletes scripts in
+# /etc/uci-defaults after they exit 0).
+
+# make sure board default-generation did not reset our LAN address
+if uci -q get network.lan >/dev/null 2>&1; then
+	uci set network.lan.proto='static'
+	uci set network.lan.ipaddr='192.168.77.1'
+	uci set network.lan.netmask='255.255.255.0'
+	uci commit network
+fi
+
+# service stays idle until /etc/mtun.conf has a real SERVER and KEY
+/etc/init.d/mtun enable
+chmod 0600 /etc/mtun.conf 2>/dev/null
+chmod 0600 /etc/shadow 2>/dev/null
+exit 0

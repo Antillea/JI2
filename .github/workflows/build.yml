@@ -1,0 +1,124 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-bins:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: true
+
+      - name: Tests and vet
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Cross compile (mipsle / amd64 / arm64)
+        run: |
+          mkdir -p dist
+          GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/mtun-linux-mipsle .
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/mtun-linux-amd64 .
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/mtun-linux-arm64 .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mtun-binaries
+          path: dist/mtun-linux-*
+
+  firmware:
+    needs: test-and-bins
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: true
+
+      - name: Install ImageBuilder host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential gawk gettext libncurses-dev libssl-dev zlib1g-dev \
+            xsltproc rsync unzip file zstd xz-utils bzip2 time curl python3 git
+
+      - name: Cache OpenWrt ImageBuilder
+        uses: actions/cache@v4
+        with:
+          path: .ib/openwrt-imagebuilder-25.12.7
+          key: ib-${{ runner.os }}-25.12.7-ramips-mt7620-v1
+
+      - name: Build router binary (mipsle)
+        run: |
+          mkdir -p dist
+          GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/mtun-linux-mipsle .
+
+      - name: Build firmware (minimal: no LuCI / no Wi-Fi / no PPPoE)
+        env:
+          REL: "25.12.7"
+        run: sh deploy/build-firmware.sh
+
+      - name: List and checksum
+        run: |
+          ls -lh dist/firmware-25.12.7/
+          sha256sum dist/firmware-25.12.7/*.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-hiwifi-hc5761-25.12.7
+          path: dist/firmware-25.12.7/
+
+  # Optional: keep Wi-Fi (2.4G/5G) instead of the no-Wi-Fi minimal image.
+  firmware-wifi:
+    needs: test-and-bins
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: true
+
+      - name: Install ImageBuilder host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential gawk gettext libncurses-dev libssl-dev zlib1g-dev \
+            xsltproc rsync unzip file zstd xz-utils bzip2 time curl python3 git
+
+      - name: Cache OpenWrt ImageBuilder
+        uses: actions/cache@v4
+        with:
+          path: .ib/openwrt-imagebuilder-25.12.7
+          key: ib-${{ runner.os }}-25.12.7-ramips-mt7620-v1
+
+      - name: Build router binary (mipsle)
+        run: |
+          mkdir -p dist
+          GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/mtun-linux-mipsle .
+
+      - name: Build firmware (with Wi-Fi)
+        env:
+          REL: "25.12.7"
+          KEEP_WIFI: "1"
+        run: sh deploy/build-firmware.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-hiwifi-hc5761-25.12.7-wifi
+          path: dist/firmware-25.12.7/

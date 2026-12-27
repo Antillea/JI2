@@ -711,3 +711,131 @@ func TestWebStaticAssetsAndHeaders(t *testing.T) {
 		t.Fatalf("unknown path status = %d", r.StatusCode)
 	}
 }
+
+func TestWebWirelessUnsupported(t *testing.T) {
+	a, _, _ := newTestWebApp(t)
+	wc := newWebClient(t, a.routes())
+	wc.login("admin")
+
+	code, m := wc.do("GET", "/api/wireless", nil, false)
+	if code != http.StatusOK || m["supported"] != false {
+		t.Fatalf("get wireless without radios: %d %v", code, m)
+	}
+	radios, _ := m["radios"].([]any)
+	if len(radios) != 0 {
+		t.Fatalf("expected empty radio list, got %v", m["radios"])
+	}
+	code, m = wc.do("POST", "/api/wireless", map[string]any{"radios": []any{
+		map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "12345678"},
+	}}, true)
+	if code != http.StatusBadRequest {
+		t.Fatalf("save without wireless support: %d %v", code, m)
+	}
+}
+
+func TestWebWirelessGetAndSave(t *testing.T) {
+	a, fs, _ := newTestWebApp(t)
+	for k, v := range map[string]string{
+		"wireless.radio0.band":               "2g",
+		"wireless.radio0.channel":            "auto",
+		"wireless.radio1.band":               "5g",
+		"wireless.radio1.channel":            "36",
+		"wireless.default_radio0.device":     "radio0",
+		"wireless.default_radio0.ssid":       "MTUN",
+		"wireless.default_radio0.key":        "mtun8888",
+		"wireless.default_radio0.encryption": "psk2+ccmp",
+		"wireless.default_radio0.disabled":   "0",
+		"wireless.default_radio1.device":     "radio1",
+		"wireless.default_radio1.ssid":       "MTUN-5G",
+		"wireless.default_radio1.key":        "mtun8888",
+		"wireless.default_radio1.encryption": "psk2+ccmp",
+		"wireless.default_radio1.disabled":   "0",
+	} {
+		fs.uci[k] = v
+	}
+	uciVal := func(k string) string {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		return fs.uci[k]
+	}
+	countCalls := func(sub string) int {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		n := 0
+		for _, c := range fs.calls {
+			if strings.Contains(c, sub) {
+				n++
+			}
+		}
+		return n
+	}
+
+	wc := newWebClient(t, a.routes())
+	wc.login("admin")
+
+	code, m := wc.do("GET", "/api/wireless", nil, false)
+	if code != http.StatusOK || m["supported"] != true {
+		t.Fatalf("get wireless: %d %v", code, m)
+	}
+	radios, _ := m["radios"].([]any)
+	if len(radios) != 2 {
+		t.Fatalf("expected 2 radios, got %v", m["radios"])
+	}
+	r0 := radios[0].(map[string]any)
+	r1 := radios[1].(map[string]any)
+	if r0["device"] != "radio0" || r0["band"] != "2g" || r0["ssid"] != "MTUN" || r0["key"] != "mtun8888" || r0["enabled"] != true {
+		t.Fatalf("radio0: %v", r0)
+	}
+	if r1["device"] != "radio1" || r1["band"] != "5g" || r1["ssid"] != "MTUN-5G" {
+		t.Fatalf("radio1: %v", r1)
+	}
+
+	bad := []map[string]any{
+		{"radios": []any{map[string]any{"device": "radio9", "enabled": true, "ssid": "X", "key": "12345678"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "", "key": "12345678"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "short"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": strings.Repeat("a", 33), "key": "12345678"}}},
+		{"radios": []any{}},
+	}
+	for i, b := range bad {
+		code, _ := wc.do("POST", "/api/wireless", b, true)
+		if code != http.StatusBadRequest {
+			t.Fatalf("bad case %d: got status %d", i, code)
+		}
+	}
+	if uciVal("wireless.default_radio0.ssid") != "MTUN" {
+		t.Fatalf("bad input modified config: %v", uciVal("wireless.default_radio0.ssid"))
+	}
+
+	// Rename 2.4G, change its key; disable 5G while leaving its key blank (keeps old key).
+	body := map[string]any{"radios": []any{
+		map[string]any{"device": "radio0", "enabled": true, "ssid": "Home", "key": "newpassword1"},
+		map[string]any{"device": "radio1", "enabled": false, "ssid": "MTUN-5G", "key": ""},
+	}}
+	code, m = wc.do("POST", "/api/wireless", body, true)
+	if code != http.StatusOK || m["ok"] != true || m["reloaded"] != true {
+		t.Fatalf("save wireless: %d %v", code, m)
+	}
+	if uciVal("wireless.default_radio0.ssid") != "Home" || uciVal("wireless.default_radio0.key") != "newpassword1" {
+		t.Fatalf("radio0 not updated: %v", fs.uci)
+	}
+	if uciVal("wireless.default_radio1.disabled") != "1" || uciVal("wireless.default_radio1.key") != "mtun8888" {
+		t.Fatalf("radio1 state wrong: disabled=%q key=%q", uciVal("wireless.default_radio1.disabled"), uciVal("wireless.default_radio1.key"))
+	}
+	if !fs.hasCall("uci commit wireless") || !fs.hasCall("/sbin/wifi reload") {
+		t.Fatalf("missing commit/reload calls: %v", fs.calls)
+	}
+	reloads := countCalls("/sbin/wifi reload")
+
+	// Re-saving identical values must be a no-op (no extra Wi-Fi reload).
+	code, m = wc.do("POST", "/api/wireless", body, true)
+	if code != http.StatusOK || m["ok"] != true {
+		t.Fatalf("resave wireless: %d %v", code, m)
+	}
+	if msg, _ := m["message"].(string); !strings.Contains(msg, "没有需要修改") {
+		t.Fatalf("expected no-op message, got %q", msg)
+	}
+	if got := countCalls("/sbin/wifi reload"); got != reloads {
+		t.Fatalf("no-op save reloaded wifi (%d -> %d)", reloads, got)
+	}
+}

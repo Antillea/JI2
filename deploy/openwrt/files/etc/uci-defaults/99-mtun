@@ -10,6 +10,29 @@ if uci -q get network.lan >/dev/null 2>&1; then
 	uci commit network
 fi
 
+# ---- Wi-Fi: generate radios and apply first-boot defaults --------------------
+# kmodloader has already run in boot before uci-defaults, so the phy devices are
+# visible here. Change SSID / password later from the web console ("网络" page).
+[ -s /etc/config/wireless ] || /sbin/wifi config >/dev/null 2>&1
+for dev in radio0 radio1 radio2; do
+	band=$(uci -q get "wireless.$dev.band")
+	[ -n "$band" ] || continue
+	sec="default_$dev"
+	case "$band" in
+		5g) ssid='MTUN-5G' ;;
+		6g) ssid='MTUN-6G' ;;
+		*)  ssid='MTUN' ;;
+	esac
+	if [ "$(uci -q get "wireless.$sec.ssid")" = "OpenWrt" ]; then
+		uci -q set "wireless.$sec.ssid=$ssid"
+		uci -q set "wireless.$sec.key=mtun8888"
+		uci -q set "wireless.$sec.encryption=psk2+ccmp"
+		uci -q set "wireless.$sec.disabled=0"
+		uci -q set "wireless.$dev.country=CN"
+	fi
+done
+uci -q commit wireless
+
 # service stays idle until /etc/mtun.conf has a real SERVER and KEY
 /etc/init.d/mtun enable
 /etc/init.d/mtunweb enable

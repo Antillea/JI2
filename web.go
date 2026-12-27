@@ -1753,6 +1753,8 @@ func (a *webApp) routes() webHandler {
 	mux.handle("POST", "/api/tunnel/action", a.guard(a.handleTunnelAction))
 	mux.handle("GET", "/api/network", a.guard(a.handleNetworkGet))
 	mux.handle("POST", "/api/network", a.guard(a.handleNetworkSave))
+	mux.handle("GET", "/api/wireless", a.guard(a.handleWirelessGet))
+	mux.handle("POST", "/api/wireless", a.guard(a.handleWirelessSave))
 	mux.handle("GET", "/api/clients", a.guard(a.handleClients))
 	mux.handle("GET", "/api/logs", a.guard(a.handleLogs))
 	mux.handle("POST", "/api/system/password", a.guard(a.handlePassword))

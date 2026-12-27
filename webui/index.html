@@ -288,6 +288,22 @@
               <div class="notice">WAN 使用 DHCP 获取 IPv4；<code>wan6</code> 通过 DHCPv6 仅作为隧道的 IPv6 外层通道，不向 LAN 下发 IPv6。</div>
             </div>
           </div>
+
+          <div class="card" id="wifiCard">
+            <div class="card-head">
+              <h2>无线网络（Wi-Fi）</h2>
+              <span class="hint-inline" id="wifiHint"></span>
+            </div>
+            <form id="wifiForm" autocomplete="off" novalidate>
+              <div id="wifiList" class="wifi-list"></div>
+              <div class="notice" id="wifiEmpty" hidden>当前固件未包含无线驱动（极简构建）。刷入带 Wi-Fi 的固件后，这里会出现 2.4G / 5G 设置。</div>
+              <div class="form-actions wifi-actions" id="wifiActions" hidden>
+                <button type="submit" class="btn primary" id="wifiSave">保存并应用</button>
+                <span class="hint-inline">WPA2-PSK（AES）· 密码 8–63 位</span>
+              </div>
+            </form>
+            <div class="notice">无线客户端与网口 LAN 共用 192.168.77.1 和同一 DHCP 地址池。若当前通过 Wi-Fi 访问本页面，保存后连接会短暂中断，稍后重新连接即可。</div>
+          </div>
         </section>
 
         <!-- ============================= clients ============================= -->

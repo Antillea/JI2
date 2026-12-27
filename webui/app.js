@@ -11,6 +11,7 @@
     status: null,
     clients: [],
     netData: null,
+    wifi: null,
     rates: null,
     rateRx: 0,
     rateTx: 0,
@@ -489,6 +490,7 @@
   }
 
   async function loadNetwork() {
+    loadWifi();
     try {
       const d = await api('/api/network');
       state.netData = d;
@@ -500,6 +502,50 @@
       $('netDns').value = (d.dns_servers || []).join(', ');
       $('netLanMac').textContent = d.lan_mac ? 'MAC ' + d.lan_mac : '';
       renderWanInfo(d);
+    } catch (e) { fail2(e); }
+  }
+
+  // ------------------------------------------------------------------ wifi card
+
+  function bandLabel(band) {
+    if (band === '2g') return '2.4 GHz';
+    if (band === '5g') return '5 GHz';
+    if (band === '6g') return '6 GHz';
+    return band || '无线';
+  }
+
+  function renderWifi(data) {
+    const list = $('wifiList');
+    list.textContent = '';
+    const radios = (data && data.radios) || [];
+    const supported = !!(data && data.supported) && radios.length > 0;
+    $('wifiEmpty').hidden = supported;
+    $('wifiActions').hidden = !supported;
+    $('wifiHint').textContent = supported ? radios.length + ' 个频段' : '';
+    for (const r of radios) {
+      const en = h('input', { type: 'checkbox' });
+      en.checked = !!r.enabled;
+      const ssid = h('input', { type: 'text', maxlength: '32', spellcheck: 'false', autocomplete: 'off' });
+      ssid.value = r.ssid || '';
+      const key = h('input', { type: 'text', maxlength: '63', spellcheck: 'false', autocomplete: 'off' });
+      key.value = r.key || '';
+      const item = h('div', { class: 'wifi-radio', 'data-device': r.device },
+        h('div', { class: 'wifi-radio-head' },
+          h('strong', { text: bandLabel(r.band) }),
+          h('label', { class: 'check' }, en, ' 启用')),
+        h('div', { class: 'form-grid' },
+          h('label', { class: 'field' }, h('span', { text: '网络名称（SSID）' }), ssid),
+          h('label', { class: 'field' }, h('span', { text: '密码' }), key)));
+      item._el = { en, ssid, key };
+      list.append(item);
+    }
+  }
+
+  async function loadWifi() {
+    try {
+      const d = await api('/api/wireless');
+      state.wifi = d;
+      renderWifi(d);
     } catch (e) { fail2(e); }
   }
 
@@ -810,6 +856,45 @@
     });
 
     $('wanReconnect').addEventListener('click', () => runSystemAction('restart_wan', $('wanReconnect')));
+
+    // ---- wifi form
+    $('wifiForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const radios = [];
+      for (const item of $('wifiList').children) {
+        if (!item._el) continue;
+        radios.push({
+          device: item.dataset.device,
+          enabled: item._el.en.checked,
+          ssid: item._el.ssid.value.trim(),
+          key: item._el.key.value,
+        });
+      }
+      if (!radios.length) { toast('当前固件不支持无线', 'warn'); return; }
+      for (const r of radios) {
+        if (!r.ssid) { toast('SSID 不能为空', 'warn'); return; }
+        if (!r.key || r.key.length < 8 || r.key.length > 63) { toast('Wi-Fi 密码需为 8–63 位', 'warn'); return; }
+      }
+      const ok = await confirmDialog({
+        title: '应用无线配置',
+        message: 'Wi-Fi 会重启，所有无线设备将短暂断开并自动重连。若你正通过 Wi-Fi 访问本页面，连接会断开。确认继续？',
+        okLabel: '保存并应用',
+      });
+      if (!ok) return;
+      const btn = $('wifiSave');
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '保存中…';
+      try {
+        const r = await api('/api/wireless', { method: 'POST', body: { radios } });
+        toast(r.message || '已保存', r.reloaded === false ? 'warn' : 'ok', 4600);
+        if (r.radios) {
+          state.wifi = { supported: r.supported !== false, radios: r.radios };
+          renderWifi(state.wifi);
+        }
+      } catch (err) { fail2(err); }
+      finally { btn.disabled = false; btn.textContent = old; }
+    });
 
     // ---- clients
     $('clientsRefresh').addEventListener('click', loadClients);

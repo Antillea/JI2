@@ -12,6 +12,7 @@ fi
 
 # service stays idle until /etc/mtun.conf has a real SERVER and KEY
 /etc/init.d/mtun enable
+/etc/init.d/mtunweb enable
 chmod 0600 /etc/mtun.conf 2>/dev/null
 chmod 0600 /etc/shadow 2>/dev/null
 exit 0

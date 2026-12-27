@@ -50,6 +50,7 @@ mkdir -p "$STAGE/usr/bin"
 cp -a "$ROOT/deploy/openwrt/files/." "$STAGE/"
 install -m 0755 "$ROOT/dist/mtun-linux-mipsle" "$STAGE/usr/bin/mtun"
 chmod 0755 "$STAGE/etc/init.d/mtun" \
+	"$STAGE/etc/init.d/mtunweb" \
 	"$STAGE/usr/local/sbin/mtun-netup.sh" \
 	"$STAGE/etc/hotplug.d/iface/90-mtun" \
 	"$STAGE/etc/uci-defaults/99-mtun"

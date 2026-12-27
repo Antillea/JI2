@@ -1,0 +1,849 @@
+/* mtun web console frontend - no external dependencies */
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const PAGES = { overview: '概览', tunnel: '隧道', network: '网络', clients: '客户端', logs: '日志', system: '系统' };
+
+  const state = {
+    csrf: '',
+    page: 'overview',
+    status: null,
+    clients: [],
+    netData: null,
+    rates: null,
+    rateRx: 0,
+    rateTx: 0,
+    pollTimer: 0,
+    logTimer: 0,
+    logDebounce: 0,
+    logReqId: 0,
+  };
+
+  // ------------------------------------------------------------------ dom
+
+  function h(tag, props, ...children) {
+    const el = document.createElement(tag);
+    if (props) {
+      for (const [k, v] of Object.entries(props)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === 'class') el.className = v;
+        else if (k === 'text') el.textContent = v;
+        else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+        else el.setAttribute(k, v === true ? '' : String(v));
+      }
+    }
+    for (const c of children.flat()) {
+      if (c === null || c === undefined || c === false) continue;
+      el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+
+  function mono(text) {
+    return h('span', { class: 'mono', text: text === null || text === undefined || text === '' ? '—' : String(text) });
+  }
+
+  function chips(list, emptyText) {
+    if (!Array.isArray(list) || list.length === 0) {
+      return h('span', { class: 'dim', text: emptyText || '—' });
+    }
+    const wrap = h('span');
+    for (const item of list) wrap.append(h('span', { class: 'chip', text: item }));
+    return wrap;
+  }
+
+  function okTag(text) {
+    return h('span', { class: 'pill ok' }, h('i', { class: 'dot' }), text);
+  }
+
+  function warnTag(text) {
+    return h('span', { class: 'pill warn' }, h('i', { class: 'dot' }), text);
+  }
+
+  function fillKV(dl, rows) {
+    dl.textContent = '';
+    for (const [label, val] of rows) {
+      const dd = h('dd');
+      if (val instanceof Node) dd.append(val);
+      else dd.textContent = val === null || val === undefined || val === '' ? '—' : String(val);
+      dl.append(h('dt', { text: label }), dd);
+    }
+  }
+
+  // ------------------------------------------------------------------ format
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 0) n = 0;
+    if (n < 1024) return Math.round(n) + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(n < 104857600 ? 2 : 1) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+
+  function fmtKB(kb) {
+    return fmtBytes((Number(kb) || 0) * 1024);
+  }
+
+  function fmtRate(bps) {
+    if (!bps || bps <= 0) return '0 B/s';
+    return fmtBytes(bps) + '/s';
+  }
+
+  function fmtUptime(sec) {
+    sec = Math.floor(Number(sec) || 0);
+    const d = Math.floor(sec / 86400);
+    const hh = Math.floor((sec % 86400) / 3600);
+    const mm = Math.floor((sec % 3600) / 60);
+    if (d > 0) return d + ' 天 ' + hh + ' 小时';
+    if (hh > 0) return hh + ' 小时 ' + mm + ' 分';
+    if (mm > 0) return mm + ' 分 ' + (sec % 60) + ' 秒';
+    return sec + ' 秒';
+  }
+
+  function pct(used, total) {
+    used = Number(used) || 0;
+    total = Number(total) || 0;
+    if (total <= 0) return 0;
+    return Math.max(0, Math.min(100, (used / total) * 100));
+  }
+
+  function setBar(el, p) {
+    p = Math.max(0, Math.min(100, Number(p) || 0));
+    el.style.width = p.toFixed(1) + '%';
+    el.classList.remove('warn', 'danger');
+    if (p >= 90) el.classList.add('danger');
+    else if (p >= 75) el.classList.add('warn');
+  }
+
+  // ------------------------------------------------------------------ api / ui bits
+
+  async function api(path, opts = {}) {
+    const init = {
+      method: opts.method || 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    };
+    if (opts.body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(opts.body);
+    }
+    if (init.method !== 'GET' && init.method !== 'HEAD') {
+      init.headers['X-CSRF-Token'] = state.csrf;
+    }
+    let res;
+    try {
+      res = await fetch(path, init);
+    } catch (e) {
+      throw new Error('无法连接路由器，请检查网络连接');
+    }
+    let data = null;
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      try { data = await res.json(); } catch (e) { data = null; }
+    }
+    if (res.status === 401 && path !== '/api/login' && path !== '/api/auth') {
+      showLogin();
+      throw new Error('登录已过期，请重新登录');
+    }
+    if (!res.ok) {
+      throw new Error((data && data.error) || ('请求失败（HTTP ' + res.status + '）'));
+    }
+    return data || {};
+  }
+
+  function toast(msg, kind, ms) {
+    const el = h('div', { class: 'toast ' + (kind || 'info'), text: msg });
+    $('toasts').append(el);
+    const ttl = typeof ms === 'number' ? ms : 3600;
+    setTimeout(() => {
+      el.classList.add('out');
+      setTimeout(() => el.remove(), 280);
+    }, ttl);
+  }
+
+  function confirmDialog(opts) {
+    return new Promise((resolve) => {
+      const modal = $('modal');
+      const ok = $('modalOk');
+      const cancel = $('modalCancel');
+      $('modalTitle').textContent = opts.title || '请确认';
+      $('modalMsg').textContent = opts.message || '';
+      ok.textContent = opts.okLabel || '确定';
+      ok.className = 'btn ' + (opts.danger ? 'danger' : 'primary');
+      modal.hidden = false;
+      const onKey = (e) => { if (e.key === 'Escape') done(false); };
+      function done(val) {
+        modal.hidden = true;
+        ok.onclick = null;
+        cancel.onclick = null;
+        document.removeEventListener('keydown', onKey);
+        resolve(val);
+      }
+      ok.onclick = () => done(true);
+      cancel.onclick = () => done(false);
+      document.addEventListener('keydown', onKey);
+      ok.focus();
+    });
+  }
+
+  // ------------------------------------------------------------------ auth / navigation
+
+  function fail2(err) {
+    toast((err && err.message) || '操作失败', 'err', 5000);
+  }
+
+  function showLogin() {
+    haltTimers();
+    $('boot').hidden = true;
+    $('appView').hidden = true;
+    $('loginView').hidden = false;
+    $('modal').hidden = true;
+    document.body.classList.remove('nav-open');
+    setTimeout(() => { try { $('loginPw').focus(); } catch (e) { /* ignore */ } }, 30);
+  }
+
+  function showApp() {
+    $('boot').hidden = true;
+    $('loginView').hidden = true;
+    $('appView').hidden = false;
+    const hash = (location.hash || '').replace(/^#\/?/, '');
+    navigate(PAGES[hash] ? hash : 'overview', true);
+    startPolling();
+  }
+
+  function haltTimers() {
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = 0; }
+    stopLogTimer();
+  }
+
+  function startPolling() {
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(() => {
+      if (document.hidden) return;
+      if (state.page === 'overview') loadOverview(true);
+    }, 5000);
+  }
+
+  function navigate(page, replaceHash) {
+    if (!PAGES[page]) page = 'overview';
+    state.page = page;
+    document.querySelectorAll('.nav-item').forEach((b) => {
+      const on = b.dataset.page === page;
+      b.classList.toggle('active', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('.page').forEach((sec) => { sec.hidden = sec.id !== 'page-' + page; });
+    $('pageTitle').textContent = PAGES[page];
+    document.body.classList.remove('nav-open');
+    if (!replaceHash) history.replaceState(null, '', '#/' + page);
+    stopLogTimer();
+    if (page === 'overview') loadOverview(false);
+    else if (page === 'tunnel') loadTunnel();
+    else if (page === 'network') loadNetwork();
+    else if (page === 'clients') loadClients();
+    else if (page === 'logs') { loadLogs(); startLogTimer(); }
+    else if (page === 'system') loadSystem();
+  }
+
+  // ------------------------------------------------------------------ overview
+
+  function renderTunnelPill(t) {
+    const el = $('tunnelPill');
+    const span = el.querySelector('span');
+    el.classList.remove('ok', 'warn', 'err', 'muted');
+    if (!t || !t.configured) {
+      el.classList.add('warn');
+      span.textContent = '隧道 未配置';
+    } else if (t.running) {
+      el.classList.add('ok');
+      span.textContent = '隧道 运行中';
+    } else {
+      el.classList.add('err');
+      span.textContent = '隧道 已停止';
+    }
+  }
+
+  async function loadOverview(silent) {
+    try {
+      const [st, cl] = await Promise.all([api('/api/status'), api('/api/clients')]);
+      state.status = st;
+      state.clients = (cl && cl.clients) || [];
+      renderOverview();
+    } catch (e) {
+      if (!silent) fail2(e);
+    }
+  }
+
+  function renderOverview() {
+    const s = state.status;
+    if (!s) return;
+    const sys = s.system || {};
+    const net = s.network || {};
+    const tun = s.tunnel || {};
+
+    renderTunnelPill(tun);
+    $('sideModel').textContent = sys.model || '—';
+    $('sideRelease').textContent = sys.release || '—';
+
+    $('ovUptime').textContent = fmtUptime(sys.uptime_sec);
+    $('ovTime').textContent = '设备时间 ' + (sys.time || '—');
+
+    const memPct = pct(sys.mem_used_kb, sys.mem_total_kb);
+    $('ovMem').textContent = memPct.toFixed(1) + '%';
+    $('ovMemSub').textContent = '已用 ' + fmtKB(sys.mem_used_kb) + ' / 共 ' + fmtKB(sys.mem_total_kb);
+    setBar($('ovMemBar'), memPct);
+
+    const flPct = pct(sys.flash_used_kb, sys.flash_total_kb);
+    $('ovFlash').textContent = flPct.toFixed(1) + '%';
+    $('ovFlashSub').textContent = '已用 ' + fmtKB(sys.flash_used_kb) + ' · 可用 ' + fmtKB(sys.flash_avail_kb);
+    setBar($('ovFlashBar'), flPct);
+
+    const online = state.clients.filter((c) => c.online).length;
+    $('ovClients').textContent = online + ' 在线';
+    $('ovClientsSub').textContent = '租约 / ARP 记录 ' + state.clients.length + ' 条';
+
+    const wan = net.wan || {};
+    const wan6 = net.wan6 || {};
+    $('ovWanTag').textContent = 'WAN ' + (wan.up ? '已连接' : '未连接');
+
+    fillKV($('ovNet'), [
+      ['LAN 地址', mono((net.lan_ip || '—') + ' / ' + (net.lan_netmask || '—'))],
+      ['LAN MAC', mono(net.lan_mac || '—')],
+      ['WAN IPv4', chips(wan.ipv4, wan.up ? '未分配' : '未连接')],
+      ['WAN IPv6', chips(wan6.ipv6, wan6.up ? '未分配' : '未连接')],
+      ['WAN 网关', mono(wan.gateway || '—')],
+      ['默认路由 v4', mono(net.default_v4 || '无')],
+      ['默认路由 v6', mono(net.default_v6 || '无')],
+    ]);
+
+    // rate calculation between polls
+    const now = Date.now();
+    if (state.rates && now > state.rates.t) {
+      const dt = (now - state.rates.t) / 1000;
+      const rx = Number(tun.rx_bytes) || 0;
+      const tx = Number(tun.tx_bytes) || 0;
+      if (dt >= 0.8 && rx >= state.rates.rx && tx >= state.rates.tx) {
+        state.rateRx = (rx - state.rates.rx) / dt;
+        state.rateTx = (tx - state.rates.tx) / dt;
+      } else {
+        state.rateRx = 0;
+        state.rateTx = 0;
+      }
+    }
+    state.rates = { t: now, rx: Number(tun.rx_bytes) || 0, tx: Number(tun.tx_bytes) || 0 };
+
+    const tunState = $('ovTunState');
+    tunState.textContent = '';
+    if (!tun.configured) {
+      tunState.append(warnTag('未配置'));
+      tunState.append(h('span', { class: 'pill' }, '请到「隧道」页填写 SERVER 与 KEY'));
+    } else if (tun.running) {
+      tunState.append(okTag('运行中'));
+      if (tun.pid) tunState.append(h('span', { class: 'pill' }, 'PID ' + tun.pid + ' · ' + fmtKB(tun.rss_kb)));
+      if (tun.iface_up) tunState.append(h('span', { class: 'pill' }, tun.tun + ' 已启用'));
+    } else {
+      tunState.append(h('span', { class: 'pill err' }, h('i', { class: 'dot' }), '已停止'));
+      tunState.append(h('span', { class: 'pill' }, '查看下方日志定位原因'));
+    }
+
+    const policyNode = tun.policy_ok
+      ? okTag('已生效')
+      : warnTag(tun.rule_ok ? '规则在、路由缺失' : '未生效');
+
+    fillKV($('ovTun'), [
+      ['服务器', mono(tun.server || '—')],
+      ['隧道地址', mono((tun.addr || '—') + ' · MTU ' + (tun.mtu || '—'))],
+      ['策略路由', policyNode],
+      ['路由表 200', mono(tun.policy_ok ? 'default dev ' + tun.tun : '无隧道默认路由')],
+      ['流量累计', mono('↓ ' + fmtBytes(tun.rx_bytes) + ' · ↑ ' + fmtBytes(tun.tx_bytes))],
+      ['实时速率', mono('↓ ' + fmtRate(state.rateRx) + ' · ↑ ' + fmtRate(state.rateTx))],
+    ]);
+    $('ovTunLog').textContent = tun.last_log || '（暂无 mtun 日志）';
+  }
+
+  // ------------------------------------------------------------------ tunnel page
+
+  function renderTunStatusLine(t) {
+    if (!t) { $('tunStatusLine').textContent = '—'; return; }
+    let s;
+    if (!t.configured) s = '未配置（SERVER / KEY 仍为占位值）';
+    else if (t.running) s = '运行中 · PID ' + t.pid + ' · ' + fmtKB(t.rss_kb) + (t.policy_ok ? ' · 策略路由已生效' : ' · 策略路由未生效');
+    else s = '已停止';
+    $('tunStatusLine').textContent = s;
+  }
+
+  async function loadTunnel() {
+    try {
+      const d = await api('/api/tunnel');
+      $('tunServer').value = d.server || '';
+      $('tunKey').value = d.key || '';
+      $('tunName').value = d.tun || '';
+      $('tunAddr').value = d.addr || '';
+      $('tunMtu').value = d.mtu || 1360;
+      $('tunMark').value = d.mark || '';
+      $('tunLan').value = d.lan || '';
+      renderTunStatusLine(d.status);
+      $('tunProbe').hidden = true;
+    } catch (e) { fail2(e); }
+  }
+
+  async function refreshTunnelStatusLine() {
+    try {
+      const d = await api('/api/tunnel');
+      renderTunStatusLine(d.status);
+    } catch (e) { /* ignore */ }
+  }
+
+  function renderProbe(r) {
+    const box = $('tunProbe');
+    box.textContent = '';
+    box.hidden = false;
+    const row = (label, val, cls) => h('div', { class: 'probe-row' },
+      h('span', { class: 'probe-label', text: label }),
+      h('span', { class: 'probe-val ' + (cls || ''), text: val === null || val === undefined || val === '' ? '—' : String(val) }));
+    if (r.server_ip) box.append(row('服务器地址', r.server_ip, 'ok'));
+    if (r.route) box.append(row('路由查找 (ip route get)', r.route, r.route.indexOf('查询失败') === 0 ? 'err' : ''));
+    if (r.policy_ok !== undefined) {
+      box.append(row('策略路由', r.policy_ok ? '已生效 —— 路由器自身流量也会走隧道' : '未生效 —— 路由器自身流量不走隧道', r.policy_ok ? 'ok' : 'warn'));
+    }
+    if (r.egress_ip) {
+      let note = r.egress_ip;
+      if (r.egress_direct) note += '  （警告：策略路由未生效，这不是经隧道的出口）';
+      box.append(row('出口 IP', note, r.egress_direct ? 'warn' : 'ok'));
+    }
+    if (r.error) box.append(row('错误', r.error, 'err'));
+  }
+
+  async function tunnelAction(action, okMsg) {
+    try {
+      const r = await api('/api/tunnel/action', { method: 'POST', body: { action } });
+      toast(r.message || okMsg || '已执行', 'ok', 3800);
+      setTimeout(refreshTunnelStatusLine, 1200);
+      return r;
+    } catch (e) { fail2(e); return null; }
+  }
+
+  // ------------------------------------------------------------------ network page
+
+  function renderWanInfo(d) {
+    const w = d.wan || {};
+    const w6 = d.wan6 || {};
+    fillKV($('netWan'), [
+      ['WAN 协议', (w.proto || 'dhcp') + (w.device ? ' · ' + w.device : '')],
+      ['WAN 状态', w.up ? okTag('已连接') : warnTag('未连接')],
+      ['IPv4 地址', chips(w.ipv4, '未获取')],
+      ['IPv4 网关', mono(w.gateway || '—')],
+      ['IPv4 DNS', chips(w.dns, '未获取')],
+      ['默认路由', mono(d.default_v4 || '无')],
+      ['IPv6 Underlay', w6.up ? okTag('已连接') : warnTag('未连接')],
+      ['IPv6 地址', chips(w6.ipv6, '未获取')],
+      ['IPv6 网关', mono(w6.gateway6 || '—')],
+      ['IPv6 路由', mono(d.default_v6 || '无')],
+    ]);
+  }
+
+  async function loadNetwork() {
+    try {
+      const d = await api('/api/network');
+      state.netData = d;
+      $('netHostname').value = d.hostname || '';
+      $('netLanIp').value = d.lan_ip || '';
+      $('netLanMask').value = d.lan_netmask || '';
+      $('netDhcpStart').value = d.dhcp_start;
+      $('netDhcpLimit').value = d.dhcp_limit;
+      $('netDns').value = (d.dns_servers || []).join(', ');
+      $('netLanMac').textContent = d.lan_mac ? 'MAC ' + d.lan_mac : '';
+      renderWanInfo(d);
+    } catch (e) { fail2(e); }
+  }
+
+  // ------------------------------------------------------------------ clients page
+
+  async function loadClients() {
+    try {
+      const r = await api('/api/clients');
+      const rows = r.clients || [];
+      state.clients = rows;
+      const tb = $('clientsBody');
+      tb.textContent = '';
+      $('clientsEmpty').hidden = rows.length > 0;
+      for (const c of rows) {
+        const tr = h('tr');
+        tr.append(h('td', { text: c.hostname || '—' }));
+        tr.append(h('td', { class: 'mono', text: c.ip || '—' }));
+        tr.append(h('td', { class: 'mono', text: c.mac || '—' }));
+        const st = h('td');
+        if (c.online) st.append(okTag('在线'));
+        else st.append(h('span', { class: 'dim', text: '离线 / 未知' }));
+        tr.append(st);
+        tr.append(h('td', { class: 'mono', text: c.expires ? new Date(c.expires * 1000).toLocaleString('zh-CN', { hour12: false }) : '—' }));
+        tb.append(tr);
+      }
+    } catch (e) { fail2(e); }
+  }
+
+  // ------------------------------------------------------------------ logs page
+
+  function renderLogs(lines, query) {
+    const box = $('logBox');
+    box.textContent = '';
+    if (!lines.length) {
+      box.append(h('div', { class: 'dim', text: '没有匹配的日志' }));
+      return;
+    }
+    const ql = (query || '').toLowerCase();
+    for (const line of lines) {
+      let cls = 'log-line-item';
+      const low = line.toLowerCase();
+      if (low.includes('daemon.err') || low.includes('error') || low.includes('fail') || low.includes('denied') || low.includes('reject')) cls += ' err';
+      else if (low.includes('warn')) cls += ' warn';
+      if (ql && low.includes(ql)) cls += ' hit';
+      box.append(h('div', { class: cls, text: line }));
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function loadLogs() {
+    const reqId = ++state.logReqId;
+    const lines = $('logLines').value;
+    const q = $('logFilter').value.trim();
+    let url = '/api/logs?lines=' + encodeURIComponent(lines);
+    if (q) url += '&q=' + encodeURIComponent(q);
+    try {
+      const r = await api(url);
+      if (reqId !== state.logReqId) return;
+      renderLogs(r.lines || [], q);
+    } catch (e) {
+      if (reqId === state.logReqId) fail2(e);
+    }
+  }
+
+  function stopLogTimer() {
+    if (state.logTimer) { clearInterval(state.logTimer); state.logTimer = 0; }
+  }
+
+  function startLogTimer() {
+    stopLogTimer();
+    if (!$('logAuto').checked) return;
+    state.logTimer = setInterval(() => {
+      if (!document.hidden && state.page === 'logs') loadLogs();
+    }, 4000);
+  }
+
+  // ------------------------------------------------------------------ system page
+
+  function renderAbout(st) {
+    const s = st.system || {};
+    fillKV($('sysAbout'), [
+      ['型号', s.model || '—'],
+      ['固件', s.release || '—'],
+      ['内核', mono(s.kernel || '—')],
+      ['架构', mono(s.arch || '—')],
+      ['主机名', mono(s.hostname || '—')],
+      ['负载', Number(s.load1 || 0).toFixed(2) + ' / ' + Number(s.load5 || 0).toFixed(2) + ' / ' + Number(s.load15 || 0).toFixed(2)],
+      ['内存', fmtKB(s.mem_used_kb) + ' / ' + fmtKB(s.mem_total_kb)],
+      ['存储', fmtKB(s.flash_used_kb) + ' / ' + fmtKB(s.flash_total_kb)],
+    ]);
+  }
+
+  async function loadSystem() {
+    try {
+      const st = await api('/api/status');
+      state.status = st;
+      renderTunnelPill(st.tunnel);
+      $('sideModel').textContent = (st.system && st.system.model) || '—';
+      $('sideRelease').textContent = (st.system && st.system.release) || '—';
+      renderAbout(st);
+    } catch (e) { fail2(e); }
+  }
+
+  async function runSystemAction(action, btn) {
+    if (action === 'reboot') {
+      const ok = await confirmDialog({
+        title: '重启路由器',
+        message: '重启期间有线与隧道网络会中断约 30 秒，确认现在重启？',
+        okLabel: '确认重启',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    if (action === 'reload_network' || action === 'restart_wan') {
+      const ok = await confirmDialog({
+        title: action === 'restart_wan' ? '重连 WAN' : '重载网络配置',
+        message: '网络会短暂中断几秒钟，确认继续？',
+        okLabel: '确认执行',
+      });
+      if (!ok) return;
+    }
+    const old = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '执行中…'; }
+    try {
+      const r = await api('/api/system/action', { method: 'POST', body: { action } });
+      toast(r.message || '已执行', 'ok', 4200);
+      if (action === 'reboot') {
+        setTimeout(() => { toast('设备重启中，约 30 秒后可重新连接', 'warn', 6000); }, 1500);
+      }
+      setTimeout(() => {
+        if (state.page === 'overview') loadOverview(true);
+        else if (state.page === 'network') loadNetwork();
+        else if (state.page === 'system') loadSystem();
+        refreshTunnelStatusLine();
+      }, 2500);
+    } catch (e) { fail2(e); }
+    finally { if (btn) { btn.disabled = false; btn.textContent = old; } }
+  }
+
+  // ------------------------------------------------------------------ event bindings
+
+  function bind() {
+    $('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pw = $('loginPw').value;
+      if (!pw) { $('loginErr').textContent = '请输入密码'; return; }
+      const btn = $('loginBtn');
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '登录中…';
+      $('loginErr').textContent = '';
+      try {
+        const r = await api('/api/login', { method: 'POST', body: { password: pw } });
+        state.csrf = r.csrf || '';
+        $('loginPw').value = '';
+        showApp();
+      } catch (err) {
+        $('loginErr').textContent = (err && err.message) || '登录失败';
+        $('loginPw').select();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = old;
+      }
+    });
+
+    $('logoutBtn').addEventListener('click', async () => {
+      try { await api('/api/logout', { method: 'POST', body: {} }); } catch (e) { /* ignore */ }
+      state.csrf = '';
+      state.rates = null;
+      showLogin();
+    });
+
+    document.querySelectorAll('.nav-item').forEach((b) => {
+      b.addEventListener('click', () => navigate(b.dataset.page));
+    });
+
+    $('navToggle').addEventListener('click', () => document.body.classList.toggle('nav-open'));
+    $('navScrim').addEventListener('click', () => document.body.classList.remove('nav-open'));
+
+    window.addEventListener('hashchange', () => {
+      const p = (location.hash || '').replace(/^#\/?/, '');
+      if (PAGES[p] && p !== state.page) navigate(p, true);
+    });
+
+    $('refreshBtn').addEventListener('click', () => {
+      if (state.page === 'overview') loadOverview(false);
+      else if (state.page === 'tunnel') loadTunnel();
+      else if (state.page === 'network') loadNetwork();
+      else if (state.page === 'clients') loadClients();
+      else if (state.page === 'logs') loadLogs();
+      else if (state.page === 'system') loadSystem();
+    });
+
+    // ---- tunnel form
+    $('tunKeyToggle').addEventListener('click', () => {
+      const inp = $('tunKey');
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      $('tunKeyToggle').textContent = show ? '隐藏' : '显示';
+    });
+
+    $('tunKeyGen').addEventListener('click', async () => {
+      try {
+        const r = await api('/api/tunnel/action', { method: 'POST', body: { action: 'genkey' } });
+        $('tunKey').value = r.key || '';
+        $('tunKey').type = 'text';
+        $('tunKeyToggle').textContent = '隐藏';
+        toast('已生成新密钥，点击「保存并重启隧道」后生效；请同步更新 VPS 端', 'warn', 5200);
+      } catch (e) { fail2(e); }
+    });
+
+    $('tunForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = {
+        server: $('tunServer').value.trim(),
+        key: $('tunKey').value.trim(),
+        tun: $('tunName').value.trim(),
+        addr: $('tunAddr').value.trim(),
+        mtu: parseInt($('tunMtu').value, 10) || 0,
+        mark: $('tunMark').value.trim(),
+        lan: $('tunLan').value.trim(),
+      };
+      const btn = $('tunSave');
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '保存中…';
+      try {
+        const r = await api('/api/tunnel', { method: 'POST', body });
+        toast(r.message || '已保存', r.restarted ? 'ok' : 'warn', 4800);
+        setTimeout(refreshTunnelStatusLine, 1500);
+      } catch (err) { fail2(err); }
+      finally { btn.disabled = false; btn.textContent = old; }
+    });
+
+    $('tunNetup').addEventListener('click', () => tunnelAction('netup', '策略路由已重新应用'));
+    $('tunStop').addEventListener('click', async () => {
+      const ok = await confirmDialog({
+        title: '停止隧道',
+        message: '停止后所有走隧道的流量会被丢弃（fail-closed），不会回落到直连。确认停止？',
+        okLabel: '停止隧道',
+        danger: true,
+      });
+      if (!ok) return;
+      await tunnelAction('stop', '隧道已停止');
+    });
+
+    $('tunProbeBtn').addEventListener('click', async () => {
+      const btn = $('tunProbeBtn');
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '诊断中…';
+      const box = $('tunProbe');
+      box.hidden = false;
+      box.textContent = '';
+      box.append(h('div', { class: 'probe-row' },
+        h('span', { class: 'probe-label', text: '状态' }),
+        h('span', { class: 'probe-val', text: '正在解析地址并探测出口，最多约 20 秒…' })));
+      try {
+        const r = await api('/api/tunnel/action', { method: 'POST', body: { action: 'test' } });
+        renderProbe(r);
+      } catch (e) {
+        renderProbe({ error: (e && e.message) || '诊断失败' });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = old;
+      }
+    });
+
+    // ---- network form
+    $('netForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = {
+        hostname: $('netHostname').value.trim(),
+        lan_ip: $('netLanIp').value.trim(),
+        lan_netmask: $('netLanMask').value.trim(),
+        dhcp_start: parseInt($('netDhcpStart').value, 10) || 0,
+        dhcp_limit: parseInt($('netDhcpLimit').value, 10) || 0,
+        dns_servers: $('netDns').value.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean),
+      };
+      const cur = state.netData || {};
+      const lanChanged = body.lan_ip !== cur.lan_ip || body.lan_netmask !== cur.lan_netmask;
+      if (lanChanged) {
+        const ok = await confirmDialog({
+          title: '修改 LAN 地址',
+          message: '保存后本页面连接会立即断开。你的电脑需要重新获取新网段的 IP（重新插拔网线或手动更新 IP）后才能访问 http://' + body.lan_ip + '/。确认继续？',
+          okLabel: '保存并应用',
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      const btn = $('netSave');
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '保存中…';
+      try {
+        const r = await api('/api/network', { method: 'POST', body });
+        toast(r.message || '已保存', lanChanged ? 'warn' : 'ok', lanChanged ? 9000 : 4200);
+        if (lanChanged) {
+          $('netSave').disabled = true;
+        } else {
+          const d = await api('/api/network');
+          state.netData = d;
+          $('netLanMac').textContent = d.lan_mac ? 'MAC ' + d.lan_mac : '';
+          renderWanInfo(d);
+        }
+      } catch (err) { fail2(err); }
+      finally { btn.disabled = false; btn.textContent = old; }
+    });
+
+    $('wanReconnect').addEventListener('click', () => runSystemAction('restart_wan', $('wanReconnect')));
+
+    // ---- clients
+    $('clientsRefresh').addEventListener('click', loadClients);
+
+    // ---- logs
+    $('logRefresh').addEventListener('click', loadLogs);
+    $('logLines').addEventListener('change', loadLogs);
+    $('logAuto').addEventListener('change', startLogTimer);
+    $('logFilter').addEventListener('input', () => {
+      if (state.logDebounce) clearTimeout(state.logDebounce);
+      state.logDebounce = setTimeout(() => { loadLogs(); }, 350);
+    });
+    $('logBox').addEventListener('scroll', () => { /* reserved */ });
+
+    // ---- system password
+    $('pwdForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const oldPw = $('pwdOld').value;
+      const newPw = $('pwdNew').value;
+      const newPw2 = $('pwdNew2').value;
+      if (!oldPw || !newPw) { toast('请填写当前密码与新密码', 'warn'); return; }
+      if (newPw.length < 6) { toast('新密码至少 6 位', 'warn'); return; }
+      if (newPw !== newPw2) { toast('两次输入的新密码不一致', 'err'); return; }
+      const ok = await confirmDialog({
+        title: '修改管理员密码',
+        message: '修改后 SSH 与 Web 控制台都需使用新密码；其他已登录的会话会被注销。确认继续？',
+        okLabel: '确认修改',
+      });
+      if (!ok) return;
+      try {
+        const r = await api('/api/system/password', { method: 'POST', body: { old: oldPw, new: newPw } });
+        toast(r.message || '密码已修改', 'ok', 5000);
+        $('pwdOld').value = '';
+        $('pwdNew').value = '';
+        $('pwdNew2').value = '';
+      } catch (err) { fail2(err); }
+    });
+
+    // ---- global delegation for [data-goto] and [data-action]
+    document.addEventListener('click', (e) => {
+      const t = e.target instanceof Element ? e.target : null;
+      if (!t) return;
+      const gotoBtn = t.closest('[data-goto]');
+      if (gotoBtn) { navigate(gotoBtn.dataset.goto); return; }
+      const actBtn = t.closest('[data-action]');
+      if (actBtn) { runSystemAction(actBtn.dataset.action, actBtn); }
+    });
+
+    // ---- overview quick restart tunnel
+    $('ovRestartTun').addEventListener('click', async () => {
+      const btn = $('ovRestartTun');
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '重启中…';
+      try {
+        const r = await api('/api/system/action', { method: 'POST', body: { action: 'restart_mtun' } });
+        toast(r.message || '隧道服务已重启', 'ok');
+        setTimeout(() => loadOverview(true), 1800);
+      } catch (err) { fail2(err); }
+      finally { btn.disabled = false; btn.textContent = old; }
+    });
+  }
+
+  async function boot() {
+    bind();
+    try {
+      const r = await api('/api/auth');
+      if (r.authed) {
+        state.csrf = r.csrf || '';
+        showApp();
+      } else {
+        showLogin();
+      }
+    } catch (e) {
+      showLogin();
+      toast((e && e.message) || '无法连接路由器', 'err', 5000);
+    }
+  }
+
+  boot();
+})();

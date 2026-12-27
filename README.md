@@ -64,7 +64,7 @@ LAN 客户端 ──▶ br-lan ──(policy rule: lookup 200 / default dev mtun
 
 ## 构建
 
-需要 Go ≥ 1.24（本仓库用 1.27.5 验证）。
+需要 Go ≥ 1.26（`go.mod` 声明；本仓库用 1.27.5 验证）。
 
 ```bash
 export GOPROXY=https://goproxy.cn,direct
@@ -90,8 +90,9 @@ go test ./...
 
 ```
 固件 rootfs 内                    来源 / 作用
-/usr/bin/mtun                     dist/mtun-linux-mipsle  (0755)
+/usr/bin/mtun                     dist/mtun-linux-mipsle  (0755，内嵌 Web 控制台)
 /etc/init.d/mtun                  procd 服务，占位符 KEY/SERVER 时拒绝启动
+/etc/init.d/mtunweb               procd 服务：mtun web -listen :80（仅 LAN 的控制台）
 /etc/mtun.conf                    0600，SERVER/KEY 占位符（刷后填）
 /etc/hotplug.d/iface/90-mtun      WAN 重拨后重建策略路由
 /usr/local/sbin/mtun-netup.sh     table 100/200 + ip rule + MSS + fw4 zone
@@ -114,23 +115,23 @@ EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 
 默认会从 profile 包里剔除（`-包名` 过滤，实际名单以脚本里 `make info` 打印为准）：
 
-- **管理面**：`luci*`、`uhttpd`、`rpcd` → 不跑 Web/rpcd，省内存也少两个常驻进程
+- **管理面**：`luci*`、`uhttpd`、`rpcd` → 不装 LuCI/uhttpd/rpcd；管理界面改由 `mtun` 内嵌的极简 Web 控制台提供（`mtun web`，只监听 :80，仅 LAN 可访问）
 - **无线**：`wpad-basic-mbedtls`、`hostapd-common`、`kmod-rt2800-soc`（MT7620 内置 2.4G）、`kmod-mt76x0e`（5G MT7610E），无线驱动和 hostapd 都不装，硬件无线直接不启用（`swconfig` 保留，交换机 VLAN 需要它）
 - **外设**：`kmod-usb-core/kmod-usb2/kmod-usb-ohci`、`kmod-mmc-mtk`（USB/SD 槽用不上）
 - **IPv6 服务端**：`odhcpd-ipv6only`（LAN 不下发 v6，只有 WAN 的 `odhcp6c` 作为隧道 underlay 保留）
 - **拨号**：`ppp`、`ppp-mod-pppoe`（WAN 是 DHCP 用不到）
 - `kmod-nft-offload`（不开 flow offloading）
 
-只额外加 `kmod-tun ip-full`。开机常驻只剩：`procd`、`ubusd`、`netifd`、`udhcpc`/`odhcp6c`（WAN 租约）、`firewall4(nftables)`、`dnsmasq`、`dropbear`、`mtun`（+3s 一次的 netup 看门狗）、`sysntpd`；没有 Web、Wi-Fi、RA、PPP。
+只额外加 `kmod-tun ip-full`。开机常驻只剩：`procd`、`ubusd`、`netifd`、`udhcpc`/`odhcp6c`（WAN 租约）、`firewall4(nftables)`、`dnsmasq`、`dropbear`、`mtun`（+3s 一次的 netup 看门狗）、`mtun web`（内嵌控制台，约 8 MB RSS）、`sysntpd`；没有 LuCI/uhttpd、Wi-Fi、RA、PPP。
 
 要点：
 
-- **第一口登录**：刷完接 LAN 口（对应交换芯片 port 1 / 4 的那两个网口），`ssh root@192.168.77.1`，密码 `admin`，进去先 `passwd`。改了 LAN 口/线序不通时，看是不是插到了 WAN 口。
+- **第一口登录**：刷完接 LAN 口（对应交换芯片 port 1 / 4 的那两个网口），浏览器打开 `http://192.168.77.1/` 或用 `ssh root@192.168.77.1`，账号 `root`，密码 `admin`，进去先改密码（Web「系统」页或 `passwd`）。改了 LAN 口/线序不通时，看是不是插到了 WAN 口。
 - **KEY 不烤进镜像**：`/etc/mtun.conf` 是占位符，init 检测到占位符会记日志并保持空闲，不会出现「隧道没起但路由已黑」。填好 `SERVER`（VPS 的 IPv6 字面量 + 端口）和同一把 KEY 后 `/etc/init.d/mtun restart`。
 - **underlay 必须真的有 IPv6**：WAN 只配 IPv4 DHCP 是不够的，`wan6` 要在 `eth0.2` 上通过 DHCPv6/RA 拿到全球 IPv6，否则 mtun 拨不上 `[VPS-v6]:8443`。刷完先跑 `ip -6 addr show dev eth0.2` 和 `ip -6 route` 确认有全球地址和默认路由；上游光猫不给 IPv6 时先让光猫桥接/放行 IPv6。
 - **LAN IPv4-only**：`lan` 不配 IPv6、不跑 RA/DHCPv6 服务，客户端不会有全球 v6 地址，不存在 v6 直连泄漏面。
 - **不烤 MAC/Wi-Fi 配置**：MAC 由 `bdinfo`/factory 分区在启动时自动读；`FILES=` 只会落在 squashfs，刷机时 Breed 只写固件区并**保留 Bootloader + EEPROM**。动手前按 Padavan 的 mtd 编号整片备份。OpenWrt 的 DTS 分区是 `u-boot 0x30000 / hw_panic 0x10000 / factory 0x10000 / firmware 0xf70000@0x50000 / oem / bdinfo / backup`，`IMAGE_SIZE 15808k`。
-- **体积（实测）**：GitHub Actions 构建出的 `sysupgrade.bin` 为 **6,226,196 字节（≈5.94 MiB）**，已包含 2.8 MB 的 mtun，共 76 个包；在 15 MB 固件区内，空间充足。
+- **体积（实测）**：早期不含 Web 的 `sysupgrade.bin` 为 6,226,196 字节（≈5.94 MiB，2.8 MB 的 mtun）；加入内嵌 Web 控制台后 mipsle 二进制为 **3,932,351 字节（3.75 MiB）**（只比纯隧道版多约 1.1 MB），固件体积见 GitHub Actions 最新 run 的 artifact 大小；`/overlay` 实机可用约 9.5 MB，空间充足。
 - 脚本会在构建前 `make info PROFILE=hiwifi_hc5761` 打印真实默认包列表；如果 `-包名` 与实际不符（只是没删掉，不会报错）以那份列表为准调整 `STRIP`。
 
 ## 用 GitHub Actions 云端编译（本机没有 Linux 时）
@@ -195,6 +196,37 @@ ssh root@192.168.77.1 '
 ```
 
 `mtun` 运行时需要 root（创建 tun、SO_MARK、改路由），procd 默认以 root 启动。
+
+## Web 控制台（内嵌 HTML UI）
+
+`mtun` 二进制自带一套单页控制台（`webui/` 通过 `//go:embed` 打进二进制），不依赖 LuCI/uhttpd/rpcd，也不需要额外的 CGI 或静态文件目录。服务由 `/etc/init.d/mtunweb` 拉起（procd 守护，崩溃自动重启）：
+
+```
+/usr/bin/mtun web -listen :80 -conf /etc/mtun.conf -shadow /etc/shadow
+```
+
+刷完固件后直接访问 **`http://192.168.77.1/`**，用 root 密码（出厂 `admin`）登录即可；SSH 与 Web 密码共用 `/etc/shadow`，任一边修改另一边立即生效。
+
+功能页：
+
+| 页面 | 能做什么 |
+|---|---|
+| 概览 | 运行时间、内存/存储占用条、在线客户端数、WAN/wan6 状态、隧道状态（运行/PID/RSS、地址、策略路由、收发字节与实时速率、最后一条 `mtun:` 日志）、重启隧道等快捷操作；每 5 秒自动刷新 |
+| 隧道 | 编辑 `/etc/mtun.conf`（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口），保存后自动 `/etc/init.d/mtun restart`；生成新 PSK；停止/重启隧道；重新应用策略路由；运行诊断（解析服务器地址、查路由、经 `api.ipify.org` 等探测出口 IP，并标出是否走了策略路由） |
+| 网络 | 修改主机名、LAN IP/掩码、DHCP 起始/数量、上游 DNS（写 UCI 后 `reload_config`，LAN 变更前二次确认，变更后可用新地址访问）；查看 WAN/wan6 详情；重连 WAN |
+| 客户端 | 合并 `/tmp/dhcp.leases` 与 `/proc/net/arp`，列出主机名、IP、MAC、在线状态、租约到期时间 |
+| 日志 | `logread` 实时查看（20–500 行可选、自动刷新、关键字过滤并高亮命中） |
+| 系统 | 修改 root 密码（同步 SSH 与 Web）；重启防火墙、dnsmasq、网络、隧道；设备信息（型号/固件/内核/架构/负载/内存/存储） |
+
+实现与安全要点：
+
+- **默认只监听 :80 且只允许私网/环回来源**（`192.168.0.0/16`、`10/8`、`172.16/12`、`fc00::/7`、链路本地、`127/8`），公网来源直接 403；需要改端口用 `mtun web -listen`。
+- **鉴权**：`/etc/shadow` 里的 SHA-512 crypt 哈希在进程内校验（`go-crypt`，不再依赖 shell 的 `mkpasswd`）；登录成功发 `mtunweb` 会话 Cookie（`HttpOnly; SameSite=Strict`，12 小时滑动过期）；所有非 GET 接口要求 `X-CSRF-Token` 头与会话绑定；同一 IP 连续失败 5 次锁定 60 秒并叠加 400 ms 延迟；改密码后踢掉其它会话。
+- **前端零依赖、无内联脚本**：`webui/index.html + app.css + app.js + favicon.svg` 用原生 JS 和 DOM API 构建（不用 `innerHTML` 拼用户数据），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
+- **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到 **3.93 MB**（相比纯隧道版只多约 1.1 MB），启动后常驻 RSS 约 8 MB。
+- **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。
+- **单二进制内嵌**：`webui/` 改完重新 `go build` 即生效（`go test ./...` 覆盖配置校验、登录/CSRF/锁定、改密、网络保存、客户端/日志、静态资源头、mini HTTP/JSON/DNS 等）。
+- **未配置隧道时**：页面正常可用，顶部状态显示「隧道 未配置」，隧道页提示填写 SERVER 与 KEY（占位符不会被当成有效配置）。
 
 ## VPS 部署（systemd）
 
@@ -291,12 +323,21 @@ mtun/
 ├── tunnel.go               txLoop / clientRx / serverRx
 ├── platform_linux.go       TUN 创建与 ioctl 配置、SO_MARK、UDP dial
 ├── platform_other.go       非 Linux 桩（仅用于本机 go test / genkey）
+├── web.go                  Web 控制台后端：登录/会话、配置、状态、探测、网络/客户端/日志/系统接口
+├── httpsrv.go              极简 HTTP/1.1 服务端（替代 net/http，省 1 MB+）
+├── jsonmini.go             极简 JSON 编解码（替代 encoding/json）
+├── dnsmini.go              极简 HTTP GET 探测与 DNS A/AAAA 存根解析
+├── sysinfo_linux.go        statfs / /proc 进程查找（Linux 实现）
+├── sysinfo_other.go        非 Linux 桩
+├── webui/                  内嵌前端（index.html / app.css / app.js / favicon.svg）
 ├── mtun_test.go            协议与窗口单测
+├── web_test.go             控制台接口端到端单测（假系统注入）
+├── mini_test.go            mini HTTP/JSON/DNS 协议单测
 ├── internal/soft/          32 位友好的纯 Go ChaCha20-Poly1305（RFC 8439）
 ├── cmd/cryptobench/        算法吞吐对照基准（非固件组成部分）
 ├── dist/                   已编译产物（mipsle / amd64 / arm64）
 └── deploy/
     ├── build-firmware.sh   ImageBuilder 一键把 mtun 打进 HC5761 固件（Linux x86_64）
-    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d、mtun.conf、netup、hotplug、uci-defaults、etc/config/*、shadow
+    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d（mtun、mtunweb）、mtun.conf、netup、hotplug、uci-defaults、etc/config/*、shadow
     └── vps/                mtun.service、mtun-vps-netup.sh、server.env.example
 ```

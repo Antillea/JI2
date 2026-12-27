@@ -30,6 +30,7 @@ usage:
   mtun genkey                       print a random base64 32-byte key
   mtun client -s HOST:PORT -k KEY   run the router/client side
   mtun server -l :8443 -k KEY       run the VPS/server side
+  mtun web -listen :80              serve the LAN web console (embedded HTML UI)
 
 run with "client -h" or "server -h" for the full flag list
 `)
@@ -176,6 +177,8 @@ func main() {
 		runClient(os.Args[2:])
 	case "server":
 		runServer(os.Args[2:])
+	case "web":
+		runWeb(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 	default:

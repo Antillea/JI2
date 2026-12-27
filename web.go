@@ -1740,6 +1740,7 @@ func (a *webApp) routes() webHandler {
 	mux := &webMux{}
 	mux.handle("GET", "/", a.handleAsset("index.html", "text/html; charset=utf-8"))
 	mux.handle("GET", "/app.css", a.handleAsset("app.css", "text/css; charset=utf-8"))
+	mux.handle("GET", "/theme.js", a.handleAsset("theme.js", "application/javascript; charset=utf-8"))
 	mux.handle("GET", "/app.js", a.handleAsset("app.js", "application/javascript; charset=utf-8"))
 	mux.handle("GET", "/favicon.svg", a.handleAsset("favicon.svg", "image/svg+xml"))
 

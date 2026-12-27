@@ -20,6 +20,48 @@
     logReqId: 0,
   };
 
+  // ------------------------------------------------------------------ theme
+
+  const THEME_KEY = 'mtun.theme';
+
+  function savedTheme() {
+    try {
+      const v = localStorage.getItem(THEME_KEY);
+      return v === 'light' || v === 'dark' ? v : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function applyTheme(theme, persist) {
+    const t = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* ignore */ }
+    }
+    const label = t === 'light' ? '切换到深色主题' : '切换到浅色主题';
+    document.querySelectorAll('[data-theme-toggle]').forEach((b) => {
+      b.setAttribute('aria-label', label);
+      b.setAttribute('title', label);
+    });
+  }
+
+  function initTheme() {
+    const cur = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+    applyTheme(savedTheme() || cur, false);
+    document.querySelectorAll('[data-theme-toggle]').forEach((b) => {
+      b.addEventListener('click', () => {
+        applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light', true);
+      });
+    });
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      const follow = (e) => { if (!savedTheme()) applyTheme(e.matches ? 'light' : 'dark', false); };
+      if (mq.addEventListener) mq.addEventListener('change', follow);
+      else if (mq.addListener) mq.addListener(follow);
+    }
+  }
+
   // ------------------------------------------------------------------ dom
 
   function h(tag, props, ...children) {
@@ -196,6 +238,7 @@
 
   function showLogin() {
     haltTimers();
+    document.title = 'mtun 控制台';
     $('boot').hidden = true;
     $('appView').hidden = true;
     $('loginView').hidden = false;
@@ -229,6 +272,7 @@
   function navigate(page, replaceHash) {
     if (!PAGES[page]) page = 'overview';
     state.page = page;
+    document.title = PAGES[page] + ' · mtun 控制台';
     document.querySelectorAll('.nav-item').forEach((b) => {
       const on = b.dataset.page === page;
       b.classList.toggle('active', on);
@@ -830,6 +874,7 @@
   }
 
   async function boot() {
+    initTheme();
     bind();
     try {
       const r = await api('/api/auth');

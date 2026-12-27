@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="dark light">
   <meta name="robots" content="noindex,nofollow">
   <title>mtun 控制台</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -15,6 +16,10 @@
   <!-- ============================= login ============================= -->
   <div id="loginView" class="login-view" hidden>
     <div class="login-glow" aria-hidden="true"></div>
+    <button type="button" class="icon-btn theme-btn login-theme" data-theme-toggle aria-label="切换浅色主题" title="切换浅色主题">
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    </button>
     <form id="loginForm" class="login-card" autocomplete="on" novalidate>
       <div class="brand big">
         <span class="logo" aria-hidden="true">
@@ -51,6 +56,7 @@
         </div>
       </div>
       <nav class="nav" aria-label="主导航">
+        <div class="nav-label">导航</div>
         <button type="button" class="nav-item" data-page="overview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
           <span>概览</span>
@@ -90,6 +96,10 @@
         <h1 id="pageTitle">概览</h1>
         <div class="top-actions">
           <span id="tunnelPill" class="pill"><i class="dot"></i><span>隧道 —</span></span>
+          <button type="button" class="icon-btn theme-btn" data-theme-toggle aria-label="切换浅色主题" title="切换浅色主题">
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          </button>
           <button id="refreshBtn" class="btn ghost sm" type="button">刷新</button>
           <button id="logoutBtn" class="btn ghost sm" type="button">退出</button>
         </div>
@@ -99,25 +109,37 @@
         <!-- ============================= overview ============================= -->
         <section id="page-overview" class="page">
           <div class="stat-grid">
-            <div class="stat-card">
-              <div class="stat-label">运行时间</div>
+            <div class="stat-card tint-cyan">
+              <div class="stat-top">
+                <div class="stat-label">运行时间</div>
+                <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+              </div>
               <div class="stat-value" id="ovUptime">—</div>
               <div class="stat-sub" id="ovTime">—</div>
             </div>
-            <div class="stat-card">
-              <div class="stat-label">内存占用</div>
+            <div class="stat-card tint-violet">
+              <div class="stat-top">
+                <div class="stat-label">内存占用</div>
+                <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span>
+              </div>
               <div class="stat-value" id="ovMem">—</div>
               <div class="bar"><div class="bar-fill" id="ovMemBar"></div></div>
               <div class="stat-sub" id="ovMemSub">—</div>
             </div>
-            <div class="stat-card">
-              <div class="stat-label">存储空间（overlay）</div>
+            <div class="stat-card tint-amber">
+              <div class="stat-top">
+                <div class="stat-label">存储空间（overlay）</div>
+                <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="7" ry="2.8"/><path d="M5 5v7c0 1.55 3.13 2.8 7 2.8s7-1.25 7-2.8V5"/><path d="M5 12v7c0 1.55 3.13 2.8 7 2.8s7-1.25 7-2.8v-7"/></svg></span>
+              </div>
               <div class="stat-value" id="ovFlash">—</div>
               <div class="bar"><div class="bar-fill" id="ovFlashBar"></div></div>
               <div class="stat-sub" id="ovFlashSub">—</div>
             </div>
-            <div class="stat-card">
-              <div class="stat-label">客户端</div>
+            <div class="stat-card tint-emerald">
+              <div class="stat-top">
+                <div class="stat-label">客户端</div>
+                <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17 14.2c2.4.7 4 2.9 4 5.3"/></svg></span>
+              </div>
               <div class="stat-value" id="ovClients">—</div>
               <div class="stat-sub" id="ovClientsSub">DHCP 租约 / ARP</div>
             </div>

@@ -692,7 +692,7 @@ func TestWebStaticAssetsAndHeaders(t *testing.T) {
 	if !strings.Contains(string(body), "mtun 控制台") {
 		t.Fatal("index.html content missing expected title")
 	}
-	for _, p := range []string{"/app.css", "/app.js", "/favicon.svg"} {
+	for _, p := range []string{"/app.css", "/theme.js", "/app.js", "/favicon.svg"} {
 		r, err := http.Get(base + p)
 		if err != nil {
 			t.Fatal(err)

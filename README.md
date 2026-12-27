@@ -218,11 +218,14 @@ ssh root@192.168.77.1 '
 | 日志 | `logread` 实时查看（20–500 行可选、自动刷新、关键字过滤并高亮命中） |
 | 系统 | 修改 root 密码（同步 SSH 与 Web）；重启防火墙、dnsmasq、网络、隧道；设备信息（型号/固件/内核/架构/负载/内存/存储） |
 
+> 顶栏右侧的太阳/月亮按钮切换浅色/深色主题，登录页右上角同样可用；偏好保存在浏览器本地，不影响设备配置。
+
 实现与安全要点：
 
 - **默认只监听 :80 且只允许私网/环回来源**（`192.168.0.0/16`、`10/8`、`172.16/12`、`fc00::/7`、链路本地、`127/8`），公网来源直接 403；需要改端口用 `mtun web -listen`。
 - **鉴权**：`/etc/shadow` 里的 SHA-512 crypt 哈希在进程内校验（`go-crypt`，不再依赖 shell 的 `mkpasswd`）；登录成功发 `mtunweb` 会话 Cookie（`HttpOnly; SameSite=Strict`，12 小时滑动过期）；所有非 GET 接口要求 `X-CSRF-Token` 头与会话绑定；同一 IP 连续失败 5 次锁定 60 秒并叠加 400 ms 延迟；改密码后踢掉其它会话。
-- **前端零依赖、无内联脚本**：`webui/index.html + app.css + app.js + favicon.svg` 用原生 JS 和 DOM API 构建（不用 `innerHTML` 拼用户数据），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
+- **界面**：Argon 风格的玻璃拟态外壳——深蓝极光渐变背景、毛玻璃卡片、渐变强调色、图标化统计卡、页面切换与悬停微动效；右上角可切换 **浅色 / 深色主题**（`localStorage` 记住选择，首次跟随系统 `prefers-color-scheme`，由 `/theme.js` 在首屏绘制前写入 `data-theme` 避免闪烁），页面标题随当前页更新；≤860px 侧栏变为抽屉，≤560px 卡片单列。全部为纯 CSS 渐变与内联 SVG，无外部字体/图片/JS 依赖，也不增加固件包。
+- **前端零依赖、无内联脚本**：`webui/index.html + app.css + theme.js + app.js + favicon.svg` 用原生 JS 和 DOM API 构建（不用 `innerHTML` 拼用户数据），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
 - **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到 **3.93 MB**（相比纯隧道版只多约 1.1 MB），启动后常驻 RSS 约 8 MB。
 - **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。
 - **单二进制内嵌**：`webui/` 改完重新 `go build` 即生效（`go test ./...` 覆盖配置校验、登录/CSRF/锁定、改密、网络保存、客户端/日志、静态资源头、mini HTTP/JSON/DNS 等）。
@@ -329,7 +332,7 @@ mtun/
 ├── dnsmini.go              极简 HTTP GET 探测与 DNS A/AAAA 存根解析
 ├── sysinfo_linux.go        statfs / /proc 进程查找（Linux 实现）
 ├── sysinfo_other.go        非 Linux 桩
-├── webui/                  内嵌前端（index.html / app.css / app.js / favicon.svg）
+├── webui/                  内嵌前端（index.html / app.css / theme.js / app.js / favicon.svg）
 ├── mtun_test.go            协议与窗口单测
 ├── web_test.go             控制台接口端到端单测（假系统注入）
 ├── mini_test.go            mini HTTP/JSON/DNS 协议单测

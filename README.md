@@ -93,10 +93,11 @@ go test ./...
 /usr/bin/mtun                     dist/mtun-linux-mipsle  (0755，内嵌 Web 控制台)
 /etc/init.d/mtun                  procd 服务，占位符 KEY/SERVER 时拒绝启动
 /etc/init.d/mtunweb               procd 服务：mtun web -listen :80（仅 LAN 的控制台）
+/etc/init.d/mtunwifi              每次启动确保无线配置存在：首次按真实 phy 生成并写默认 SSID/密码
 /etc/mtun.conf                    0600，SERVER/KEY 占位符（刷后填）
 /etc/hotplug.d/iface/90-mtun      WAN 重拨后重建策略路由
 /usr/local/sbin/mtun-netup.sh     table 100/200 + ip rule + MSS + fw4 zone
-/etc/uci-defaults/99-mtun         首启：强制 LAN IP、生成无线配置（默认 SSID/密码）、enable 服务、收紧权限
+/etc/uci-defaults/99-mtun         首启：强制 LAN IP、enable 服务、收紧权限
 /etc/config/network               switch VLAN（LAN=口1/4，WAN=口0）、LAN 192.168.77.1、WAN DHCP、wan6 DHCPv6
 /etc/config/dhcp                  dnsmasq：DHCPv4 + 无上游 resolv，DNS 走 1.1.1.1/1.0.0.1（经隧道）
 /etc/config/firewall              lan/wan 两个 zone，mtun0 纳入 wan（masq），放行 WAN ICMPv6
@@ -127,7 +128,7 @@ EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 要点：
 
 - **第一口登录**：刷完接 LAN 口（对应交换芯片 port 1 / 4 的那两个网口），浏览器打开 `http://192.168.77.1/` 或用 `ssh root@192.168.77.1`，账号 `root`，密码 `admin`，进去先改密码（Web「系统」页或 `passwd`）。改了 LAN 口/线序不通时，看是不是插到了 WAN 口。
-- **Wi-Fi 默认值（首次开机）**：`99-mtun` 在首启调用 `wifi config` 按真实 phy 生成 `radio0`（2.4G rt2800soc）和 `radio1`（5G mt76x0e），再写入默认配置：SSID 为 `MTUN` / `MTUN-5G`，密码均为 `mtun8888`（WPA2-PSK/AES），国家码 `CN`，双频默认启用。刷机后可在 Web「网络」页修改 SSID、密码或单独关闭某个频段（保存后执行 `wifi reload`，无线客户端会短暂重连）。如果保留的 `/etc/config/wireless` 已存在则不会覆盖。
+- **Wi-Fi 默认值（每次启动兜底）**：`/etc/init.d/mtunwifi`（START=90，启动链接 `S90mtunwifi` 已预置在固件里）每次开机检查 `/etc/config/wireless`：没有 radio 时用 `/sbin/wifi config` 按真实 phy 生成 `radio0`（2.4G rt2800soc）和 `radio1`（5G mt76x0e），再把默认 SSID `OpenWrt` 改成 `MTUN` / `MTUN-5G`、密码 `mtun8888`（WPA2-PSK/AES）、`disabled=0`、国家码 `CN`，提交后 `wifi reload`。已经配置过（SSID 不是 `OpenWrt`）的无线配置不会被改动。**为什么不用 uci-defaults 兜底**：用 Breed 保留旧 overlay 刷机时，旧 overlay 里已执行过的 `/etc/uci-defaults/99-mtun` whiteout 会挡住新固件里的同名文件，首启脚本不会再跑，所以服务启动链接（`S90mtunwifi`、`S96mtunweb`、`S99mtun`）也在构建时直接预置。刷机后可在 Web「网络」页修改 SSID、密码或单独关闭某个频段（保存后执行 `wifi reload`，无线客户端会短暂重连）。
 - **KEY 不烤进镜像**：`/etc/mtun.conf` 是占位符，init 检测到占位符会记日志并保持空闲，不会出现「隧道没起但路由已黑」。填好 `SERVER`（VPS 的 IPv6 字面量 + 端口）和同一把 KEY 后 `/etc/init.d/mtun restart`。
 - **underlay 必须真的有 IPv6**：WAN 只配 IPv4 DHCP 是不够的，`wan6` 要在 `eth0.2` 上通过 DHCPv6/RA 拿到全球 IPv6，否则 mtun 拨不上 `[VPS-v6]:8443`。刷完先跑 `ip -6 addr show dev eth0.2` 和 `ip -6 route` 确认有全球地址和默认路由；上游光猫不给 IPv6 时先让光猫桥接/放行 IPv6。
 - **LAN IPv4-only**：`lan` 不配 IPv6、不跑 RA/DHCPv6 服务，客户端不会有全球 v6 地址，不存在 v6 直连泄漏面。无线客户端桥接进同一个 `lan`，同样只有 IPv4，出站走 mtun 隧道。
@@ -345,6 +346,6 @@ mtun/
 ├── dist/                   已编译产物（mipsle / amd64 / arm64）
 └── deploy/
     ├── build-firmware.sh   ImageBuilder 一键把 mtun 打进 HC5761 固件（Linux x86_64）
-    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d（mtun、mtunweb）、mtun.conf、netup、hotplug、uci-defaults（含首启 Wi-Fi 默认值）、etc/config/*、shadow
+    ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d（mtun、mtunweb、mtunwifi）、mtun.conf、netup、hotplug、uci-defaults、etc/config/*、shadow
     └── vps/                mtun.service、mtun-vps-netup.sh、server.env.example
 ```

@@ -1,0 +1,54 @@
+#!/bin/sh /etc/rc.common
+# /etc/init.d/mtunwifi - make sure a Wi-Fi AP config exists on every boot.
+#
+# Why a boot hook instead of /etc/uci-defaults: when the device is flashed
+# with Breed and the old overlay (rootfs_data) is kept, the whiteout of the
+# already-consumed /etc/uci-defaults/99-mtun hides the new file, so first-boot
+# scripts never run again. This script runs every boot; it only touches
+# /etc/config/wireless when it has no radio yet (fresh install) or still
+# carries the stock "OpenWrt" SSID, so later web-console edits are preserved.
+
+START=90
+
+ensure_wifi() {
+	[ -x /sbin/wifi ] || return 0
+
+	changed=0
+	if ! uci -q get wireless.radio0.band >/dev/null 2>&1; then
+		# generate radio0/radio1 from the real phy devices (rt2800soc + mt76x0e)
+		/sbin/wifi config >/dev/null 2>&1 || return 0
+		changed=1
+	fi
+
+	for dev in radio0 radio1 radio2; do
+		band=$(uci -q get "wireless.$dev.band")
+		[ -n "$band" ] || continue
+		sec="default_$dev"
+		case "$band" in
+			5g) ssid='MTUN-5G' ;;
+			6g) ssid='MTUN-6G' ;;
+			*)  ssid='MTUN' ;;
+		esac
+		if [ "$(uci -q get "wireless.$sec.ssid")" = "OpenWrt" ]; then
+			uci -q set "wireless.$sec.ssid=$ssid"
+			uci -q set "wireless.$sec.key=mtun8888"
+			uci -q set "wireless.$sec.encryption=psk2+ccmp"
+			uci -q set "wireless.$sec.disabled=0"
+			uci -q set "wireless.$dev.country=CN"
+			changed=1
+		fi
+	done
+
+	if [ "$changed" = "1" ]; then
+		uci -q commit wireless
+		/sbin/wifi reload >/dev/null 2>&1
+	fi
+}
+
+boot() {
+	ensure_wifi
+}
+
+start() {
+	ensure_wifi
+}

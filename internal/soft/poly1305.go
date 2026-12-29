@@ -45,6 +45,13 @@ func (p *Poly1305) Init(key *[32]byte) {
 
 // blocks absorbs m (length a non-zero multiple of 16) with the given hibit.
 func (p *Poly1305) blocks(m []byte, hibit uint32) {
+	if havePolyAsm && len(m) >= 16 && aligned4(m) {
+		// mipsle: run the whole multi-block loop in assembly using MADD
+		// (multiply-accumulate into HI:LO), which cuts the 5x5 limb multiply
+		// from ~35 to ~14 instructions per accumulator.
+		poly1305BlocksAsm(&p.h0, &p.r0, &p.s1, unsafe.Pointer(&m[0]), len(m)/16, hibit)
+		return
+	}
 	h0, h1, h2, h3, h4 := p.h0, p.h1, p.h2, p.h3, p.h4
 	r0, r1, r2, r3, r4 := p.r0, p.r1, p.r2, p.r3, p.r4
 	s1, s2, s3, s4 := p.s1, p.s2, p.s3, p.s4

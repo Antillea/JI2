@@ -148,11 +148,11 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 	for {
 		s := st.Load()
 		n, err := conn.Read(rxBuf)
-		now = time.Now()
 		if err == nil {
 			got := false
 			switch {
 			case rxBuf[0] == msgReply && n == replyLen && pending && validReply(psk, rxBuf[:n], cr[:]):
+				now = time.Now()
 				sr := rxBuf[1+randSize : 1+2*randSize]
 				if ns, e := newSession(psk, cr[:], sr, false); e == nil {
 					st.Store(ns)
@@ -177,6 +177,7 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 				pktsSinceClock++
 				if pktsSinceClock >= 128 {
 					pktsSinceClock = 0
+					now = time.Now()
 					lastRecv = now
 					if now.Add(livenessPoll / 2).After(dl) {
 						rearm(now)
@@ -186,6 +187,7 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 			continue
 		}
 
+		now = time.Now()
 		var ne net.Error
 		if !errors.As(err, &ne) || !ne.Timeout() {
 			// e.g. ECONNREFUSED from an ICMP port-unreachable; avoid busy looping.

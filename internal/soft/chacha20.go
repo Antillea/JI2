@@ -145,17 +145,14 @@ func chachaXOR(dst, src []byte, key *[32]byte, nonce []byte, counter uint32) {
 	full := len(src) &^ 63
 	off := 0
 	if full > 0 && aligned4(dst) && aligned4(src) {
-		dp := unsafe.Pointer(&dst[0])
-		sp := unsafe.Pointer(&src[0])
-		for off < full {
-			x[12] = counter
-			counter++
-			chachaBlockFast(&x, &ks)
-			for i := 0; i < 16; i++ {
-				*(*uint32)(unsafe.Add(dp, off+4*i)) = *(*uint32)(unsafe.Add(sp, off+4*i)) ^ ks[i]
-			}
-			off += 64
-		}
+		// Aligned fast path: one fused asm loop generates the keystream and
+		// XORs it into dst word by word, avoiding the intermediate keystream
+		// buffer and the per-word Go loop.
+		x[12] = counter
+		blocks := full / 64
+		chachaXORBlocks(&x, unsafe.Pointer(&dst[0]), unsafe.Pointer(&src[0]), blocks)
+		counter += uint32(blocks)
+		off = full
 	} else {
 		for off < full {
 			x[12] = counter

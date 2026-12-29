@@ -8,16 +8,17 @@
 
 - **传输**：UDP（外层走 IPv6 到 VPS），内层承载原始 IPv4 包
 - **加密**：ChaCha20-Poly1305（RFC 8439），每方向独立密钥，64-bit 计数器 nonce；
-  自带 `internal/soft` 纯 Go 实现（5×26-bit limb Poly1305；mipsle 上 ChaCha20 核心为
-  手写 MIPS32 汇编 `chacha_mipsle.s`，对齐缓冲走字读写快路径），
-  规避 Go 标准库在 mipsle 上回退到 64-bit 通用慢路径的问题
+  自带 `internal/soft` 纯 Go 实现（5×26-bit limb Poly1305；mipsle 上 ChaCha20 核心、
+  ChaCha20+XOR 融合循环与 Poly1305 多块循环为手写 MIPS32 汇编，Poly1305 用 MIPS32r2
+  `MADD` 乘加；对齐缓冲走字读写快路径），规避 Go 标准库在 mipsle 上回退到 64-bit
+  通用慢路径的问题
 - **握手**：1-RTT，PSK + 双向随机数，HMAC-SHA256 认证，密钥由握手随机数派生
 - **抗重放**：2048 位滑动窗口
 - **热路径零分配**：每方向一个预分配缓冲区，`Seal/Open` 原地加解密
 - **内存**：真机实测 VmRSS ≈ **2.2–2.3 MB / 进程**（idle），包处理路径无堆分配
 - **二进制**：2.4–2.8 MB（stripped）；mipsle 版为纯 Go 静态链接，无 cgo / 无 libc 依赖
-- **性能（真机实测，MT7620A 580MHz）**：1360B 包 Seal/Open 约 **180 µs**（≈7.5 MB/s，
-  较上一版约 5 MB/s 提升 ~50%）；密码学上限 ≈ **30 Mbps 双向对称 / 60 Mbps 单向**
+- **性能（真机实测，MT7620A 580MHz）**：1360B 包 Seal/Open 约 **111 µs**（≈12.2 MB/s，
+  较最初版本约 5 MB/s 提升 ~2.4×）；密码学上限 ≈ **49 Mbps 双向对称 / 98 Mbps 单向**
   （实测端到端受 Wi-Fi 转发与内核每包开销限制，见「真机实测」）
 
 ## 下载
@@ -348,8 +349,8 @@ tcpdump -ni <wan-if> tcp             # 除隧道 UDP 外不应有客户端流量
 | 项目 | 耗时/包 | 吞吐 |
 |---|---|---|
 | 标准库 `x/crypto/chacha20poly1305` Seal+Open | 848 µs | 1.60 MB/s（≈12.8 Mbps 双向） |
-| **本实现 `internal/soft` Seal / Open（单方向，getrusage 计时）** | **≈180 µs / ≈180 µs** | **≈7.5 MB/s / ≈7.6 MB/s** |
-| 本实现 Seal+Open 合计（旧版约 2×270 µs） | **≈360 µs** | **≈3.8 MB/s（≈30 Mbps 双向 / ≈60 Mbps 单向）** |
+| **本实现 `internal/soft` Seal / Open（单方向，getrusage 计时）** | **≈111 µs / ≈112 µs** | **≈12.2 MB/s / ≈12.2 MB/s** |
+| 本实现 Seal+Open 合计（初版约 2×270 µs） | **≈222 µs** | **≈4.9 MB/s（≈49 Mbps 双向 / ≈98 Mbps 单向）** |
 | 其中：标准库 ChaCha20 流 | 273–292 µs | 4.7–5.0 MB/s |
 | 其中：手写展开 ChaCha20 流（20 轮） | 137 µs | 9.9 MB/s |
 | 其中：标准库 Poly1305（1376B） | 134–144 µs | 9.5–10.2 MB/s |
@@ -357,11 +358,14 @@ tcpdump -ni <wan-if> tcp             # 除隧道 UDP 外不应有客户端流量
 | 标准库 AES-128-GCM（对照） | 1670 µs | 0.81 MB/s（纯 Go 表查表，更慢） |
 | 进程 VmRSS / 二进制大小 | — | 2.2–2.3 MB / 2.8 MB |
 
+> 表中细分项为初版测量；当前 mipsle 版的 ChaCha20 核心、融合 XOR 循环与 Poly1305
+> 多块循环均为手写 MIPS32 汇编（Poly1305 用 `MADD` 乘加），合计性能见上面两行。
+
 > 密码学上限由单核 CPU 决定；加上 TUN/UDP 系统调用与调度后，实际端到端吞吐受
 > Wi-Fi 转发与内核每包开销限制（真机满载实测：路由器 `mtun client` 约 70% 单核，
-> 其中系统调用/内核转发 ~65%、加密 ~30%）。500MHz 级 MIPS 软加密的上限大致就在
-> 这一档；上述优化后同流量下 `mtun` CPU 约为旧版的 85–90%，饱和吞吐提升约 5–15%
-> （Wi-Fi 与主机背景流量会造成 ±10% 波动）。
+> 其中系统调用/内核转发 ~70%、用户态加密与运行时 ~25%）。500MHz 级 MIPS 软加密的
+> 上限大致就在这一档；多轮优化后密码学吞吐较最初提升 ~2.4×，整机同流量下 `mtun`
+> CPU 累计下降约 10–15%，饱和吞吐提升约 5–15%（Wi-Fi 与主机背景流量会造成 ±10% 波动）。
 
 复现方法见 `cmd/cryptobench`（对照基准）与 `mtun_test.go` 里的 `BenchmarkSealOpen`。
 
@@ -369,9 +373,9 @@ tcpdump -ni <wan-if> tcp             # 除隧道 UDP 外不应有客户端流量
 
 | 项 | 说明 |
 |---|---|
-| 吞吐预期 | 密码学实测上限 ≈ 30 Mbps 双向对称 / 60 Mbps 单向；端到端实际受 Wi-Fi 转发与内核每包开销限制（约 70% 单核对应 6–8 Mbps 设备吞吐） |
+| 吞吐预期 | 密码学实测上限 ≈ 49 Mbps 双向对称 / 98 Mbps 单向；端到端实际受 Wi-Fi 转发与内核每包开销限制（约 70% 单核对应 6–8 Mbps 设备吞吐） |
 | 下一步优化 1 | TUN `IFF_VNET_HDR` + GSO/TSO 大包合并，把每包 syscall 降一个数量级（需内核支持；外网 MTU 与分片风险较高） |
-| 下一步优化 2 | `recvmmsg/sendmmsg` 批量收发 UDP；Poly1305 手写 MIPS 汇编（已完成 ChaCha20 汇编、字对齐快路径与客户端 per-packet deadline 削减） |
+| 下一步优化 2 | `recvmmsg/sendmmsg` 批量收发 UDP（已完成 MIPS32 汇编 ChaCha20、融合 XOR、Poly1305 MADD 乘加、对齐快路径与客户端 per-packet deadline 削减） |
 | 传输 | 仅 UDP；若 ISP 对 UDP 限速/丢包，换端口（443/53）或走 IPv6 通常改善 |
 | 双栈 | 隧道内只承载 IPv4（LAN 也只发 IPv4，方案 A）；VPS 出口访问 v4/v6 目标均可 |
 | 多客户端 | 当前服务端单会话（一个路由器）；多台设备请每台一对 KEY/端口 |

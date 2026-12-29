@@ -1,0 +1,148 @@
+//go:build mipsle
+
+#include "textflag.h"
+
+// func poly1305BlocksAsm(hp, rp, sp *uint32, m unsafe.Pointer, blocks int, hibit uint32)
+//
+// Processes blocks*16 bytes of m with h = (h*r) mod 2^130-5. hp points to
+// h[5] (r0..r4,s1..s4 are uint32 fields contiguous at rp/sp). Uses MIPS32r2
+// MADD (signed multiply-accumulate into HI:LO); all operands are < 2^29 so
+// signed and unsigned products agree, and each limb sum stays < 2^63.
+TEXT ·poly1305BlocksAsm(SB), NOSPLIT, $0-24
+	MOVW	hp+0(FP), R15
+	MOVW	rp+4(FP), R20
+	MOVW	sp+8(FP), R21
+	MOVW	m+12(FP), R16
+	MOVW	blocks+16(FP), R17
+	MOVW	hibit+20(FP), R19
+	MOVW	$67108863, R18
+	MOVW	0(R20), R6
+	MOVW	4(R20), R7
+	MOVW	8(R20), R8
+	MOVW	12(R20), R9
+	MOVW	16(R20), R10
+	MOVW	0(R21), R11
+	MOVW	4(R21), R12
+	MOVW	8(R21), R13
+	MOVW	12(R21), R14
+	MOVW	0(R15), R1
+	MOVW	4(R15), R2
+	MOVW	8(R15), R3
+	MOVW	12(R15), R4
+	MOVW	16(R15), R5
+poly_blocks_loop:
+	MOVW	0(R16), R24
+	AND	R18, R24, R21
+	ADDU	R21, R1, R1
+	MOVW	4(R16), R20
+	SRL	$26, R24, R21
+	SLL	$6, R20, R25
+	OR	R21, R25, R21
+	AND	R18, R21, R21
+	ADDU	R21, R2, R2
+	MOVW	8(R16), R24
+	SRL	$20, R20, R21
+	SLL	$12, R24, R25
+	OR	R21, R25, R21
+	AND	R18, R21, R21
+	ADDU	R21, R3, R3
+	MOVW	12(R16), R20
+	SRL	$14, R24, R21
+	SLL	$18, R20, R25
+	OR	R21, R25, R21
+	AND	R18, R21, R21
+	ADDU	R21, R4, R4
+	SRL	$8, R20, R21
+	OR	R19, R21, R21
+	ADDU	R21, R5, R5
+	MOVW	R0, HI
+	MOVW	R0, LO
+	MADD	R6, R1
+	MADD	R14, R2
+	MADD	R13, R3
+	MADD	R12, R4
+	MADD	R11, R5
+	MOVW	LO, R21
+	MOVW	HI, R24
+	SRL	$26, R21, R20
+	SLL	$6, R24, R25
+	OR	R20, R25, R20
+	AND	R18, R21, R21
+	MOVW	R21, 0(R15)
+	MOVW	R0, HI
+	MOVW	R20, LO
+	MADD	R7, R1
+	MADD	R6, R2
+	MADD	R14, R3
+	MADD	R13, R4
+	MADD	R12, R5
+	MOVW	LO, R21
+	MOVW	HI, R24
+	SRL	$26, R21, R20
+	SLL	$6, R24, R25
+	OR	R20, R25, R20
+	AND	R18, R21, R21
+	MOVW	R21, 4(R15)
+	MOVW	R0, HI
+	MOVW	R20, LO
+	MADD	R8, R1
+	MADD	R7, R2
+	MADD	R6, R3
+	MADD	R14, R4
+	MADD	R13, R5
+	MOVW	LO, R21
+	MOVW	HI, R24
+	SRL	$26, R21, R20
+	SLL	$6, R24, R25
+	OR	R20, R25, R20
+	AND	R18, R21, R21
+	MOVW	R21, 8(R15)
+	MOVW	R0, HI
+	MOVW	R20, LO
+	MADD	R9, R1
+	MADD	R8, R2
+	MADD	R7, R3
+	MADD	R6, R4
+	MADD	R14, R5
+	MOVW	LO, R21
+	MOVW	HI, R24
+	SRL	$26, R21, R20
+	SLL	$6, R24, R25
+	OR	R20, R25, R20
+	AND	R18, R21, R21
+	MOVW	R21, 12(R15)
+	MOVW	R0, HI
+	MOVW	R20, LO
+	MADD	R10, R1
+	MADD	R9, R2
+	MADD	R8, R3
+	MADD	R7, R4
+	MADD	R6, R5
+	MOVW	LO, R21
+	MOVW	HI, R24
+	SRL	$26, R21, R20
+	SLL	$6, R24, R25
+	OR	R20, R25, R20
+	AND	R18, R21, R21
+	MOVW	R21, 16(R15)
+	MOVW	0(R15), R21
+	SLL	$2, R20, R25
+	ADDU	R20, R25, R20
+	ADDU	R20, R21, R21
+	SRL	$26, R21, R20
+	AND	R18, R21, R21
+	MOVW	R21, 0(R15)
+	MOVW	4(R15), R21
+	ADDU	R20, R21, R21
+	MOVW	R21, 4(R15)
+	ADDU	$16, R16, R16
+	SUBU	$1, R17, R17
+	BEQ	R17, poly_blocks_done
+	MOVW	0(R15), R1
+	MOVW	4(R15), R2
+	MOVW	8(R15), R3
+	MOVW	12(R15), R4
+	MOVW	16(R15), R5
+	BNE	R17, poly_blocks_loop
+poly_blocks_done:
+	RET

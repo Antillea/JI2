@@ -1,0 +1,21 @@
+{
+  "name": "ji2-trimmed-ui-candidate",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "vite": "6.4.6",
+    "tailwindcss": "4.3.5",
+    "@tailwindcss/vite": "4.3.5",
+    "typescript": "5.8.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:production": "vite build --mode production",
+    "build:preview": "vite build --mode preview"
+  }
+}

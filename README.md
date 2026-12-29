@@ -238,44 +238,52 @@ ssh root@192.168.77.1 '
 
 ### 界面预览
 
-> 截图使用示例数据（文档保留地址、示例 SSID/密码），不含真实配置。
+> 截图来自 `webui-src` 的离线预览构建（合成数据、零网络），不含真实配置。
 
-| 概览（深色） | 概览（浅色） |
+| 概览（浅色） | 概览（深色） |
 |---|---|
-| ![概览 深色](docs/screenshots/overview-dark.png) | ![概览 浅色](docs/screenshots/overview-light.png) |
+| ![概览 浅色](docs/screenshots/overview-light.png) | ![概览 深色](docs/screenshots/overview-dark.png) |
 
-| 无线网络设置 | 隧道配置 |
+| 网络终端 | 网络与无线 |
 |---|---|
-| ![无线设置](docs/screenshots/wifi-settings-dark.png) | ![隧道配置](docs/screenshots/tunnel-dark.png) |
+| ![网络终端](docs/screenshots/clients.png) | ![网络配置](docs/screenshots/network.png) |
 
-| 日志 | 移动端概览 |
+| 无线配置 | MTUN 隧道 |
 |---|---|
-| ![日志](docs/screenshots/logs-dark.png) | ![移动端](docs/screenshots/mobile-overview-dark.png) |
+| ![无线配置](docs/screenshots/wireless.png) | ![隧道配置](docs/screenshots/tunnel.png) |
+
+| 系统日志 | 系统设置 |
+|---|---|
+| ![系统日志](docs/screenshots/logs.png) | ![系统设置](docs/screenshots/system.png) |
+
+| 移动端概览 |
+|---|
+| ![移动端概览](docs/screenshots/mobile-overview.png) |
 
 功能页：
 
 | 页面 | 能做什么 |
 |---|---|
-| 概览 | 隧道状态主卡（运行状态、PID/RSS、策略路由、下载/上传实时速率与最近 2 分钟速率曲线）、**CPU 使用率**（两次 `/proc/stat` 采样的差值，附用户/系统/软中断分项与隧道进程 CPU）、内存/存储占用点阵、运行时间、在线客户端数、WAN/wan6 与隧道详情、最后一条 `mtun:` 日志、重启隧道等快捷操作；每 5 秒自动刷新 |
-| 隧道 | 编辑 `/etc/mtun.conf`（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口），保存后自动 `/etc/init.d/mtun restart`；生成新 PSK；停止/重启隧道；重新应用策略路由；运行诊断（解析服务器地址、查路由、经 `api.ipify.org` 等探测出口 IP，并标出是否走了策略路由）；**隧道进程统计**（进程 CPU、收发数据包、发送失败/保活、重放/过旧、认证失败、无会话丢弃、TUN 写入失败、握手成功/超时）与**接口与内核统计**（TUN 收发包/丢包/错误、UDP 收发与缓冲错误、softnet 丢包） |
-| 网络 | 修改主机名、LAN IP/掩码、DHCP 起始/数量、上游 DNS（写 UCI 后 `reload_config`，LAN 变更前二次确认，变更后可用新地址访问）；查看 WAN/wan6 详情；重连 WAN；配置 Wi-Fi（2.4G / 5G 各自的启用开关、SSID、密码、**信道、频宽、发射功率（自动/1–20 dBm 滑块）**；后端校验合法取值后写 UCI 并 `wifi reload`，极简无无线固件下自动隐藏并给出提示） |
-| 客户端 | 合并 `/tmp/dhcp.leases` 与 `/proc/net/arp`，列出主机名、IP、MAC、在线状态、租约到期时间 |
-| 日志 | `logread` 实时查看（20–500 行可选、自动刷新、关键字过滤并高亮命中） |
-| 系统 | 修改 root 密码（同步 SSH 与 Web）；重启防火墙、dnsmasq、网络、隧道；设备信息（型号/固件/内核/架构/CPU/负载/内存/存储） |
+| 网络概览 | 设备型号与运行时间、WAN IPv4/IPv6、CPU 与内存、LAN 网关、隧道运行状态与累计流量、**MTUN 实时吞吐**（TUN 接口累计字节两次采样的差值，近 15 分钟；没有历史样本时显示「暂无采样」）、近期活动终端、无线与 LAN、底层链路/策略路由/策略规则状态、系统资源、最近一条 `mtun:` 日志；仅在页面可见时每 5 秒轮询 |
+| 网络终端 | 合并 `/tmp/dhcp.leases` 与 `/proc/net/arp`，列出主机名、IP、MAC、近期活动状态与租约剩余；支持全部/近期活动/未活动筛选、搜索与终端详情弹窗；15 秒轮询 |
+| 网络与无线 | 有线网络：主机名、LAN IP/掩码、DHCP 起始偏移与数量、上游 DNS（写 UCI 后重载，LAN 变更前二次确认）；无线配置：2.4G / 5G 各自的启用开关、SSID、新密码（留空保留现有密钥）、信道、频宽、发射功率，后端校验后 `uci commit wireless` + `wifi reload` |
+| MTUN 隧道 | 编辑 `/etc/mtun.conf`（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口），留空密钥表示不修改；生成新 PSK（保存前不生效）；启动/停止/重启服务、重建路由、检查连接（解析服务器地址、查路由、探测出口 IP，出口直连会给出警告）；TUN 累计收发与策略状态 |
+| 系统日志 | `logread` 实时查看（100/200/500 行）、按级别筛选、关键字搜索（在现有接口执行） |
+| 系统设置 | 设备信息（型号/固件/内核/架构/CPU 核数/内存/Overlay/运行时间/管理地址）；修改 root 密码（同步 SSH 与 Web）；系统维护（重启设备、重新连接 WAN、重载防火墙、重启 dnsmasq、重载网络、重启 MTUN）；退出管理会话；主题切换 |
 
-> 顶栏右侧的太阳/月亮按钮切换浅色/深色主题，登录页右上角同样可用；偏好保存在浏览器本地，不影响设备配置。
+> 顶栏右侧按钮切换浅色/深色主题（`localStorage` 记住选择，由 `/theme.js` 在首屏绘制前写入 `dark` 类避免闪烁）；移动端为底部主导航 + 顶部玻璃栏，窄至 320px 不出现横向滚动。
 
 实现与安全要点：
 
 - **默认只监听 :80 且只允许私网/环回来源**（`192.168.0.0/16`、`10/8`、`172.16/12`、`fc00::/7`、链路本地、`127/8`），公网来源直接 403；需要改端口用 `mtun web -listen`。
 - **鉴权**：`/etc/shadow` 里的 SHA-512 crypt 哈希在进程内校验（`go-crypt`，不再依赖 shell 的 `mkpasswd`）；登录成功发 `mtunweb` 会话 Cookie（`HttpOnly; SameSite=Strict`，12 小时滑动过期）；所有非 GET 接口要求 `X-CSRF-Token` 头与会话绑定；同一 IP 连续失败 5 次锁定 60 秒并叠加 400 ms 延迟；改密码后踢掉其它会话。
-- **界面**：深色运维控制台风格，固定侧栏 + 主内容区。间距统一收敛到 4/8/12/16/24/32 的刻度，卡片用 1px 边框和统一圆角，不靠投影和发光分层。状态先行：主卡把 **下载速率** 作为唯一主数字（大号等宽字体）突出显示，上传速率与累计流量降为次级信息，右侧配 2 分钟实时速率曲线；统计卡展示 CPU/内存/存储/运行时间/在线客户端，占用率用 16 格点阵表示（不用进度条）；侧栏分「监控 / 管理」两组，组标题、子项缩进与选中态（底色 + 左侧指示条）层级分明；客户端表的在线/离线用胶囊标签、租约到期统一为 `YYYY-MM-DD HH:mm` 右对齐等宽数字。状态色只用于表达正常/警告/错误。右上角可切换 **浅色 / 深色主题**（`localStorage` 记住选择，首次跟随系统 `prefers-color-scheme`，由 `/theme.js` 在首屏绘制前写入 `data-theme` 避免闪烁）。**布局自适应**：宽屏统计卡五列并排、双栏卡片各占一半；≤1220px 统计卡三列，≤1180px 双栏折叠为单栏，≤1020px 统计卡两列、主卡上下堆叠，≤860px 侧栏变为抽屉、顶栏压缩，≤560px 统计卡单列、表单单列。全部为纯 CSS 与内联 SVG，无外部字体/图片/JS 依赖，也不增加固件包。
-- **前端零依赖、无内联脚本**：`webui/index.html + app.css + theme.js + app.js + favicon.svg` 用原生 JS 和 DOM API 构建（不用 `innerHTML` 拼用户数据），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
-- **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到 **4.00 MB**（相比纯隧道版只多约 1.2 MB），启动后常驻 RSS 约 8 MB。
+- **界面**：沿用 HomeLab OS 的既有视觉（源码在 `webui-src/`，MIT，见 `webui-src/NOTICE.txt`）：固定顶栏 + 50px 图标侧栏 + 328px 粘性详情栏，卡片用 1px 发丝边框与统一圆角；深/浅色两套主题令牌；移动端为底部主导航与玻璃顶栏，412px 与 320px 下均无横向滚动。状态先行：概览把线路、隧道、吞吐与策略状态放在首屏；速率曲线只画真实采样（TUN 累计字节差），没有历史样本时显示「暂无采样」，拿不到的数据一律显示横杠，不伪造 WAN 速率或逐设备流量。
+- **前端无外部依赖、无内联脚本**：`webui/` 只有 `index.html + app.css + theme.js + app.js + favicon.svg` 五个白名单文件，由 `webui-src/`（Preact + Tailwind，源码独立保存）构建后用 `webui-src/tools/package.py` 生成；产物不含外部 CDN/字体/图片，也不含演示数据与模拟接口（打包脚本与 `go test` 都会校验），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
+- **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到约 **4.13 MB**（含本套控制台），启动后常驻 RSS 约 8 MB。
 - **控制台不给隧道添乱**：`/api/status` 的 `uci` / `ubus` / `ip` / `logread` 输出按 argv 做 TTL 缓存（配置类 5 分钟，动态路由/接口/日志 15 秒；保存配置或执行操作后立即清空），直接读 `procfs/sysfs` 的小文件（CPU/内存/接口计数等）仍每次现读。真机实测：概览页 5 秒轮询时，单次状态请求 CPU 从约 **500 ms** 降到约 **200 ms**（`mtun web` 进程单核占用约 10% → 4.4%）；netup 看门狗由 3 秒改为 10 秒一次。
 - **UDP 缓冲**：设备 `/etc/sysctl.conf`（固件已内置）与 VPS 端 `/etc/sysctl.d/90-mtun.conf`（`install.sh` 写入）把 `net.core.rmem_max`/`wmem_max` 提升到 1 MB / 4 MB。设备默认仅 180 KB，`mtun` 申请的 1 MB 缓冲会被内核截断；实测约 5 Mbps 下载时 `Udp6RcvbufErrors` 每 15 秒增长 **373–1044**（约 4–10% 入包被丢），提升后同负载下为 **0**。
 - **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET|POST /api/wireless`（读取 2.4G/5G 频段并保存 SSID/密码/启停/信道/频宽/发射功率，校验后 `uci commit wireless` + `/sbin/wifi reload`）、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。
-- **单二进制内嵌**：`webui/` 改完重新 `go build` 即生效（`go test ./...` 覆盖配置校验、登录/CSRF/锁定、改密、网络保存、无线读取/保存与校验、客户端/日志、静态资源头、mini HTTP/JSON/DNS 等）。
+- **单二进制内嵌**：`webui/` 改完重新 `go build` 即生效。前端源码在 `webui-src/`：`npm ci` → `npm run typecheck` → `npm run build:production` → `python tools/package.py`（预览构建 `npm run build:preview` 只用于本地浏览器测试，产物在 `dist-demo/`，不会进 `webui/`）。`go test ./...` 覆盖配置校验、登录/CSRF/锁定、改密、网络保存、无线读取/保存与校验、客户端/日志、静态资源头与产物纯净度、mini HTTP/JSON/DNS 等。
 - **未配置隧道时**：页面正常可用，顶部状态显示「隧道 未配置」，隧道页提示填写 SERVER 与 KEY（占位符不会被当成有效配置）。
 
 ## VPS 部署（systemd）
@@ -419,7 +427,8 @@ mtun/
 ├── dnsmini.go              极简 HTTP GET 探测与 DNS A/AAAA 存根解析
 ├── sysinfo_linux.go        statfs / /proc 进程查找（Linux 实现）
 ├── sysinfo_other.go        非 Linux 桩
-├── webui/                  内嵌前端（index.html / app.css / theme.js / app.js / favicon.svg）
+├── webui/                  内嵌前端构建产物（index.html / app.css / theme.js / app.js / favicon.svg）
+├── webui-src/              前端源码（Preact + Tailwind）：src/、tools/package.py、tests/、NOTICE.txt
 ├── docs/screenshots/       README 界面截图（示例数据）
 ├── mtun_test.go            协议与窗口单测
 ├── web_test.go             控制台接口端到端单测（假系统注入）

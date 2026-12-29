@@ -689,17 +689,62 @@ func TestWebStaticAssetsAndHeaders(t *testing.T) {
 		t.Fatalf("missing security headers: %v", resp.Header)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(body), "mtun 控制台") {
-		t.Fatal("index.html content missing expected title")
+	index := string(body)
+	if !strings.Contains(index, "JI2 · 网关管理") || !strings.Contains(index, `<div id="root">`) {
+		t.Fatal("index.html content missing expected title/root")
+	}
+	// the production shell must stay CSP-clean: every script/style is external
+	// and only the five allowlisted assets are referenced.
+	if strings.Contains(index, "<style") || strings.Contains(index, "javascript:") {
+		t.Fatal("index.html must not inline styles or javascript: URLs")
+	}
+	for _, bad := range []string{"http://", "https://", "//cdn"} {
+		if strings.Contains(index, bad) {
+			t.Fatalf("index.html references remote resource %q", bad)
+		}
+	}
+	for _, want := range []string{`href="/app.css"`, `src="/theme.js"`, `src="/app.js"`, `href="/favicon.svg"`} {
+		if !strings.Contains(index, want) {
+			t.Fatalf("index.html missing asset reference %s", want)
+		}
 	}
 	for _, p := range []string{"/app.css", "/theme.js", "/app.js", "/favicon.svg"} {
 		r, err := http.Get(base + p)
 		if err != nil {
 			t.Fatal(err)
 		}
+		asset, _ := io.ReadAll(r.Body)
 		r.Body.Close()
 		if r.StatusCode != http.StatusOK {
 			t.Fatalf("%s status = %d", p, r.StatusCode)
+		}
+		if len(asset) == 0 {
+			t.Fatalf("%s is empty", p)
+		}
+		if p == "/app.js" || p == "/app.css" {
+			text := string(asset)
+			// production bundle: no preview fixture, no remote asset, no Node runtime
+			for _, bad := range []string{"198.51.100.9", "MockApi", "previewRates", "DEMO-ONLY-DO-NOT-USE",
+				"fonts.googleapis", "unpkg.com", "jsdelivr", "process.binding", "XMLHttpRequest", "WebSocket"} {
+				if strings.Contains(text, bad) {
+					t.Fatalf("%s contains forbidden token %q", p, bad)
+				}
+			}
+			for _, u := range []string{"http://", "https://"} {
+				for i := 0; ; {
+					j := strings.Index(text[i:], u)
+					if j < 0 {
+						break
+					}
+					i += j
+					rest := text[i:]
+					if !strings.HasPrefix(rest, "http://www.w3.org/") && !strings.HasPrefix(rest, "https://www.w3.org/") &&
+						!strings.HasPrefix(rest, "https://tailwindcss.com") {
+						t.Fatalf("%s references remote URL %q", p, rest[:min(60, len(rest))])
+					}
+					i += len(u)
+				}
+			}
 		}
 	}
 	r, err := http.Get(base + "/does-not-exist")

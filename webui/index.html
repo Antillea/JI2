@@ -1,497 +1,99 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
-  <meta name="robots" content="noindex,nofollow">
-  <title>mtun 控制台</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <script src="/theme.js"></script>
-  <link rel="stylesheet" href="/app.css">
-</head>
-<body>
-  <div id="boot" class="boot">正在连接路由器…</div>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>JI2 · 网关管理</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script src="/theme.js"></script><link rel="stylesheet" href="/app.css"><script defer src="/app.js"></script></head><body><div id="root"></div></body><!-- NOTICE
+HomeLab OS b128cd8 (original components and tokens)
+MIT License
 
-  <!-- ============================= login ============================= -->
-  <div id="loginView" class="login-view" hidden>
-    <div class="login-bg" aria-hidden="true"></div>
-    <button type="button" class="icon-btn theme-btn login-theme" data-theme-toggle aria-label="切换浅色主题" title="切换浅色主题">
-      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-    </button>
-    <form id="loginForm" class="login-card" autocomplete="on" novalidate>
-      <div class="brand big">
-        <span class="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v-5a8 8 0 0 1 16 0v5"/><circle cx="12" cy="17" r="2"/></svg>
-        </span>
-        <div>
-          <div class="brand-name">mtun</div>
-          <div class="brand-sub">路由器隧道管理</div>
-        </div>
-      </div>
-      <label class="field">
-        <span>管理员密码</span>
-        <input id="loginPw" type="password" name="password" autocomplete="current-password" placeholder="与 SSH root 密码相同" required>
-      </label>
-      <div id="loginErr" class="form-error" role="alert"></div>
-      <button id="loginBtn" type="submit" class="btn primary wide">登录控制台</button>
-      <p class="login-foot">仅限局域网访问 · 使用路由器的 root 密码</p>
-    </form>
-  </div>
+Copyright (c) 2026 HomeLab OS contributors
 
-  <!-- ============================= app ============================= -->
-  <div id="appView" class="app-view" hidden>
-    <div id="navScrim" class="nav-scrim"></div>
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-    <aside class="sidebar" id="sidebar">
-      <div class="brand">
-        <span class="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v-5a8 8 0 0 1 16 0v5"/><circle cx="12" cy="17" r="2"/></svg>
-        </span>
-        <div>
-          <div class="brand-name">mtun</div>
-          <div class="brand-sub">隧道网关</div>
-        </div>
-      </div>
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-      <div class="nav-group">
-        <div class="nav-label">监控</div>
-        <nav class="nav" aria-label="监控">
-          <button type="button" class="nav-item" data-page="overview">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
-            <span>概览</span>
-          </button>
-          <button type="button" class="nav-item" data-page="tunnel">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v5c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V7z"/><path d="M9 12l2 2 4-4"/></svg>
-            <span>隧道</span>
-          </button>
-          <button type="button" class="nav-item" data-page="network">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg>
-            <span>网络</span>
-          </button>
-        </nav>
-      </div>
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-      <div class="nav-group">
-        <div class="nav-label">管理</div>
-        <nav class="nav" aria-label="管理">
-          <button type="button" class="nav-item" data-page="clients">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17 14.2c2.4.7 4 2.9 4 5.3"/></svg>
-            <span>客户端</span>
-          </button>
-          <button type="button" class="nav-item" data-page="logs">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l2.5 2.5L7 14M12.5 14H17"/></svg>
-            <span>日志</span>
-          </button>
-          <button type="button" class="nav-item" data-page="system">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="17" r="2"/></svg>
-            <span>系统</span>
-          </button>
-        </nav>
-      </div>
 
-      <div class="side-foot">
-        <div class="side-foot-title">设备</div>
-        <div id="sideModel">读取中…</div>
-        <div id="sideRelease">读取中…</div>
-      </div>
-    </aside>
+Kubai icon geometry (static selected SVGs)
+MIT License
 
-    <div class="main">
-      <header class="topbar">
-        <button id="navToggle" class="icon-btn only-mobile" type="button" aria-label="打开菜单">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-        </button>
-        <div class="title-wrap">
-          <h1 id="pageTitle">概览</h1>
-          <p id="pageSub" class="page-sub">实时状态与网络概览</p>
-        </div>
-        <div class="top-actions">
-          <span id="tunnelPill" class="pill"><i class="dot"></i><span>隧道 检测中</span></span>
-          <button type="button" class="icon-btn theme-btn" data-theme-toggle aria-label="切换浅色主题" title="切换浅色主题">
-            <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-            <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-          </button>
-          <button id="refreshBtn" class="btn ghost sm" type="button">刷新</button>
-          <button id="logoutBtn" class="btn ghost sm" type="button">退出</button>
-        </div>
-      </header>
+Copyright (c) 2026 Kubai087 and the Kubai Icons contributors
 
-      <main class="content">
-        <!-- ============================= overview ============================= -->
-        <section id="page-overview" class="page">
-          <div class="hero card" id="heroCard">
-            <div class="hero-main">
-              <div class="eyebrow">隧道出口</div>
-              <div class="hero-statusline">
-                <span class="status-orb" id="ovOrb" aria-hidden="true"><i></i></span>
-                <div class="hero-title-wrap">
-                  <div class="hero-title" id="ovTunTitle">正在读取隧道状态…</div>
-                  <div class="hero-sub" id="ovTunSub">连接路由器后显示出口与链路信息</div>
-                </div>
-              </div>
-              <div class="tunnel-state" id="ovTunState"></div>
-            </div>
-            <div class="hero-side">
-              <div class="hero-primary">
-                <span class="metric-label"><i class="legend rx"></i>下载速率</span>
-                <strong class="metric-main" id="ovRateRx">0 B/s</strong>
-                <span class="metric-total" id="ovRxTotal">—</span>
-              </div>
-              <div class="hero-secondary">
-                <div class="metric-sub">
-                  <span class="metric-label"><i class="legend tx"></i>上传速率</span>
-                  <strong class="metric-val" id="ovRateTx">0 B/s</strong>
-                  <span class="metric-total" id="ovTxTotal">—</span>
-                </div>
-                <div class="spark-wrap">
-                  <svg id="ovSpark" class="spark" viewBox="0 0 260 64" preserveAspectRatio="none" aria-hidden="true">
-                    <line x1="0" y1="62" x2="260" y2="62" class="spark-base"/>
-                    <polyline id="ovSparkRx" class="spark-rx" points=""/>
-                    <polyline id="ovSparkTx" class="spark-tx" points=""/>
-                  </svg>
-                  <div class="spark-cap">最近 2 分钟实时速率</div>
-                </div>
-              </div>
-            </div>
-          </div>
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-          <div class="stat-grid">
-            <div class="stat-card">
-              <div class="stat-top">
-                <div class="stat-label">CPU 使用率</div>
-                <span class="icon-chip" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
-                </span>
-              </div>
-              <div class="stat-value" id="ovCpu">—</div>
-              <div class="dots" id="ovCpuBar" role="img" aria-label="CPU 使用率 占用比例"></div>
-              <div class="stat-sub" id="ovCpuSub">—</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-top">
-                <div class="stat-label">内存占用</div>
-                <span class="icon-chip" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 10h8M8 14h5"/></svg>
-                </span>
-              </div>
-              <div class="stat-value" id="ovMem">—</div>
-              <div class="dots" id="ovMemBar" role="img" aria-label="内存占用 占用比例"></div>
-              <div class="stat-sub" id="ovMemSub">—</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-top">
-                <div class="stat-label">存储空间</div>
-                <span class="icon-chip" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
-                </span>
-              </div>
-              <div class="stat-value" id="ovFlash">—</div>
-              <div class="dots" id="ovFlashBar" role="img" aria-label="存储空间 占用比例"></div>
-              <div class="stat-sub" id="ovFlashSub">—</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-top">
-                <div class="stat-label">运行时间</div>
-                <span class="icon-chip" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-                </span>
-              </div>
-              <div class="stat-value stat-value-sm" id="ovUptime">—</div>
-              <div class="stat-sub" id="ovTime">—</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-top">
-                <div class="stat-label">在线客户端</div>
-                <span class="icon-chip" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17 14.2c2.4.7 4 2.9 4 5.3"/></svg>
-                </span>
-              </div>
-              <div class="stat-value" id="ovClients">—</div>
-              <div class="stat-sub" id="ovClientsSub">DHCP 租约 / ARP</div>
-            </div>
-          </div>
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head">
-                <h2>网络状态</h2>
-                <span class="tag" id="ovWanTag">WAN</span>
-              </div>
-              <dl class="kv" id="ovNet"></dl>
-            </div>
-            <div class="card">
-              <div class="card-head">
-                <h2>隧道详情</h2>
-                <div class="card-actions">
-                  <button id="ovRestartTun" class="btn ghost sm" type="button">重启隧道</button>
-                </div>
-              </div>
-              <dl class="kv" id="ovTun"></dl>
-              <div class="log-line" id="ovTunLog">暂无 mtun 日志</div>
-            </div>
-          </div>
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-          <div class="card quick-card">
-            <div class="card-head"><h2>快速操作</h2></div>
-            <div class="quick-actions">
-              <button class="btn ghost" type="button" data-goto="tunnel">配置隧道</button>
-              <button class="btn ghost" type="button" data-action="reload_firewall">重载防火墙</button>
-              <button class="btn ghost" type="button" data-action="restart_dnsmasq">重启 dnsmasq</button>
-              <button class="btn ghost" type="button" data-goto="logs">查看日志</button>
-              <button class="btn ghost" type="button" data-goto="network">WAN 状态</button>
-            </div>
-          </div>
-        </section>
 
-        <!-- ============================= tunnel ============================= -->
-        <section id="page-tunnel" class="page" hidden>
-          <div class="grid-2 wide-left">
-            <div class="card">
-              <div class="card-head">
-                <h2>隧道配置</h2>
-                <span class="hint-inline">/etc/mtun.conf</span>
-              </div>
-              <form id="tunForm" class="form-grid" autocomplete="off" novalidate>
-                <label class="field span-2">
-                  <span>服务器地址 (SERVER)</span>
-                  <input id="tunServer" type="text" spellcheck="false" placeholder="[2001:db8::1]:8443" required>
-                  <small>日本 VPS 的 IPv6 字面量加端口，外层走 UDP；服务端监听同一端口</small>
-                </label>
-                <label class="field span-2">
-                  <span>预共享密钥 (KEY)</span>
-                  <div class="input-group">
-                    <input id="tunKey" type="password" spellcheck="false" autocomplete="off" placeholder="base64 编码的 32 字节密钥">
-                    <button type="button" class="btn ghost sm" id="tunKeyToggle">显示</button>
-                    <button type="button" class="btn ghost sm" id="tunKeyGen">生成</button>
-                  </div>
-                  <small>与 VPS 的 server.env 保持一致；点「生成」会生成新密钥，记得同步更新服务端</small>
-                </label>
-                <label class="field">
-                  <span>TUN 设备</span>
-                  <input id="tunName" type="text" spellcheck="false" placeholder="mtun0">
-                </label>
-                <label class="field">
-                  <span>隧道内地址 (CIDR)</span>
-                  <input id="tunAddr" type="text" spellcheck="false" placeholder="10.8.0.1/24">
-                </label>
-                <label class="field">
-                  <span>MTU</span>
-                  <input id="tunMtu" type="number" min="576" max="1400" step="1" placeholder="1360">
-                </label>
-                <label class="field">
-                  <span>SO_MARK</span>
-                  <input id="tunMark" type="text" spellcheck="false" placeholder="0x66">
-                </label>
-                <label class="field">
-                  <span>LAN 接口</span>
-                  <input id="tunLan" type="text" spellcheck="false" placeholder="br-lan">
-                </label>
-                <div class="field">
-                  <span>当前状态</span>
-                  <div id="tunStatusLine" class="static-val">—</div>
-                </div>
-                <div class="form-actions span-2">
-                  <button type="submit" class="btn primary" id="tunSave">保存并重启隧道</button>
-                  <button type="button" class="btn ghost" id="tunNetup">重新应用策略路由</button>
-                  <button type="button" class="btn danger-ghost" id="tunStop">停止隧道</button>
-                </div>
-              </form>
-            </div>
+Preact runtime 10.29.8
+The MIT License (MIT)
 
-            <div class="card">
-              <div class="card-head"><h2>诊断</h2></div>
-              <p class="muted small">检查服务器地址解析、路由表项以及经隧道的出口 IP。诊断请求由路由器自身发出，会受当前策略路由影响。</p>
-              <div class="form-actions">
-                <button type="button" class="btn ghost" id="tunProbeBtn">运行诊断</button>
-              </div>
-              <div id="tunProbe" class="probe" hidden></div>
-              <div class="notice">如果 WAN 口没有链路或上游没有下发 IPv6，隧道无法建立。请先用网线连接 WAN 口，并在「网络」页确认 WAN 状态。</div>
-            </div>
-          </div>
+Copyright (c) 2015-present Jason Miller
 
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head">
-                <h2>隧道进程统计</h2>
-                <span class="hint-inline" id="tunProcAge">等待上报…</span>
-              </div>
-              <dl class="kv" id="tunProcStats"></dl>
-            </div>
-            <div class="card">
-              <div class="card-head">
-                <h2>接口与内核统计</h2>
-                <span class="hint-inline">自启动累计</span>
-              </div>
-              <dl class="kv" id="tunKernelStats"></dl>
-            </div>
-          </div>
-        </section>
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-        <!-- ============================= network ============================= -->
-        <section id="page-network" class="page" hidden>
-          <div class="grid-2 wide-left">
-            <div class="card">
-              <div class="card-head">
-                <h2>LAN 与 DHCP</h2>
-                <span class="hint-inline" id="netLanMac"></span>
-              </div>
-              <form id="netForm" class="form-grid" autocomplete="off" novalidate>
-                <label class="field span-2">
-                  <span>主机名</span>
-                  <input id="netHostname" type="text" spellcheck="false" required>
-                </label>
-                <label class="field">
-                  <span>LAN IPv4 地址</span>
-                  <input id="netLanIp" type="text" spellcheck="false" required>
-                </label>
-                <label class="field">
-                  <span>子网掩码</span>
-                  <input id="netLanMask" type="text" spellcheck="false" required>
-                </label>
-                <label class="field">
-                  <span>DHCP 起始地址</span>
-                  <input id="netDhcpStart" type="number" min="1" max="250" required>
-                </label>
-                <label class="field">
-                  <span>DHCP 地址数量</span>
-                  <input id="netDhcpLimit" type="number" min="1" max="200" required>
-                </label>
-                <label class="field span-2">
-                  <span>上游 DNS 服务器</span>
-                  <input id="netDns" type="text" spellcheck="false" placeholder="1.1.1.1, 1.0.0.1">
-                  <small>逗号或空格分隔，最多 4 个 IPv4 地址；dnsmasq 会把解析请求转发给它们</small>
-                </label>
-                <div class="form-actions span-2">
-                  <button type="submit" class="btn primary" id="netSave">保存并应用</button>
-                </div>
-              </form>
-              <div class="notice warn">修改 LAN IPv4 或掩码并保存后，当前页面连接会立即断开，需要用新地址重新打开 <code>http://新地址/</code>。</div>
-            </div>
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-            <div class="card">
-              <div class="card-head">
-                <h2>WAN 上联</h2>
-                <button id="wanReconnect" class="btn ghost sm" type="button">重连 WAN</button>
-              </div>
-              <dl class="kv" id="netWan"></dl>
-              <div class="notice">WAN 使用 DHCP 获取 IPv4；<code>wan6</code> 通过 DHCPv6 仅作为隧道的 IPv6 外层通道，不向 LAN 下发 IPv6。</div>
-            </div>
-          </div>
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-          <div class="card" id="wifiCard">
-            <div class="card-head">
-              <h2>无线网络（Wi-Fi）</h2>
-              <span class="hint-inline" id="wifiHint"></span>
-            </div>
-            <form id="wifiForm" autocomplete="off" novalidate>
-              <div id="wifiList" class="wifi-list"></div>
-              <div class="notice" id="wifiEmpty" hidden>当前固件未包含无线驱动（极简构建）。刷入带 Wi-Fi 的固件后，这里会出现 2.4G / 5G 设置。</div>
-              <div class="form-actions wifi-actions" id="wifiActions" hidden>
-                <button type="submit" class="btn primary" id="wifiSave">保存并应用</button>
-                <span class="hint-inline">WPA2-PSK（AES）· 密码 8–63 位 · 功率可选自动或 1–20 dBm</span>
-              </div>
-            </form>
-            <div class="notice">无线客户端与网口 LAN 共用 192.168.77.1 和同一 DHCP 地址池。若当前通过 Wi-Fi 访问本页面，保存后连接会短暂中断，稍后重新连接即可。</div>
-          </div>
-        </section>
 
-        <!-- ============================= clients ============================= -->
-        <section id="page-clients" class="page" hidden>
-          <div class="card">
-            <div class="card-head">
-              <h2>局域网客户端</h2>
-              <button id="clientsRefresh" class="btn ghost sm" type="button">刷新</button>
-            </div>
-            <div class="table-wrap">
-              <table class="table">
-                <thead>
-                  <tr><th>主机名</th><th>IPv4 / IP</th><th>MAC</th><th class="col-status">状态</th><th class="col-date">租约到期</th></tr>
-                </thead>
-                <tbody id="clientsBody"></tbody>
-              </table>
-            </div>
-            <div id="clientsEmpty" class="empty" hidden>当前没有活跃的 DHCP 租约或 ARP 记录</div>
-          </div>
-        </section>
+Tailwind CSS 4.3.5
+MIT License
 
-        <!-- ============================= logs ============================= -->
-        <section id="page-logs" class="page" hidden>
-          <div class="card">
-            <div class="card-head">
-              <h2>系统日志</h2>
-              <div class="log-controls">
-                <select id="logLines" class="select" aria-label="显示行数">
-                  <option value="100">100 行</option>
-                  <option value="200" selected>200 行</option>
-                  <option value="500">500 行</option>
-                </select>
-                <input id="logFilter" class="input sm" type="search" placeholder="过滤关键字…" aria-label="过滤关键字">
-                <label class="check"><input id="logAuto" type="checkbox" checked> 自动刷新</label>
-                <button id="logRefresh" class="btn ghost sm" type="button">刷新</button>
-              </div>
-            </div>
-            <div id="logBox" class="logbox" tabindex="0"></div>
-          </div>
-        </section>
+Copyright (c) Tailwind Labs, Inc.
 
-        <!-- ============================= system ============================= -->
-        <section id="page-system" class="page" hidden>
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head"><h2>修改管理员密码</h2></div>
-              <form id="pwdForm" class="form-grid" autocomplete="off" novalidate>
-                <label class="field span-2">
-                  <span>当前密码</span>
-                  <input id="pwdOld" type="password" autocomplete="current-password" required>
-                </label>
-                <label class="field span-2">
-                  <span>新密码</span>
-                  <input id="pwdNew" type="password" autocomplete="new-password" minlength="6" required>
-                  <small>至少 6 位；同时用于 SSH (root) 与本控制台</small>
-                </label>
-                <label class="field span-2">
-                  <span>确认新密码</span>
-                  <input id="pwdNew2" type="password" autocomplete="new-password" required>
-                </label>
-                <div class="form-actions span-2">
-                  <button type="submit" class="btn primary">修改密码</button>
-                </div>
-              </form>
-            </div>
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-            <div class="card">
-              <div class="card-head"><h2>系统操作</h2></div>
-              <div class="action-list">
-                <button class="btn ghost" type="button" data-action="reload_firewall">重载防火墙</button>
-                <button class="btn ghost" type="button" data-action="restart_dnsmasq">重启 dnsmasq</button>
-                <button class="btn ghost" type="button" data-action="reload_network">重载网络配置</button>
-                <button class="btn ghost" type="button" data-action="restart_wan">重连 WAN</button>
-                <button class="btn danger" type="button" data-action="reboot">重启路由器</button>
-              </div>
-              <div class="notice">设备没有 RTC，时间依赖 NTP；在 WAN 或隧道未通时日志时间可能不准确。</div>
-              <dl class="kv" id="sysAbout"></dl>
-            </div>
-          </div>
-        </section>
-      </main>
-    </div>
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-    <div id="toasts" class="toasts" aria-live="polite"></div>
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-    <div id="modal" class="modal" hidden>
-      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-        <h3 id="modalTitle"></h3>
-        <p id="modalMsg"></p>
-        <div class="modal-actions">
-          <button id="modalCancel" class="btn ghost" type="button">取消</button>
-          <button id="modalOk" class="btn primary" type="button">确定</button>
-        </div>
-      </div>
-    </div>
-  </div>
 
-  <script src="/app.js"></script>
-</body>
-</html>
+Product names and logos remain the property of their respective owners. Router drawing is a generic schematic, not a device photo. No external assets or network resources are used.
+--></html>

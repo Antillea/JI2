@@ -1,0 +1,7 @@
+/* Minimal JI2-specific layout additions; visual system remains the original HomeLab tokens and stylesheet. */
+.ji2-form-group{display:grid;grid-template-columns:minmax(180px,245px) minmax(0,1fr);gap:24px;border-bottom:1px solid var(--u5-hairline);padding:22px 0;max-width:1140px}
+.ji2-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.ji2-log-row{display:grid;grid-template-columns:125px 68px 120px minmax(0,1fr);gap:12px}
+.ji2-toast{position:fixed;left:50%;bottom:20px;z-index:90;transform:translateX(-50%);white-space:normal;max-width:calc(100vw - 32px);padding:12px 16px;border-radius:var(--u5-r-ctrl);color:var(--u5-surface);background:var(--u5-ink);font-size:var(--u5-fs-sm);box-shadow:var(--u5-shadow-modal)}
+@media(max-width:767px){.ji2-form-group{display:flex;flex-direction:column;gap:16px;border:none;background:var(--u5-surface);margin-top:16px;padding:16px;border-radius:var(--u5-r-panel)}.ji2-form-grid{grid-template-columns:1fr;gap:12px}.ji2-log-row{grid-template-columns:88px 45px minmax(0,1fr);gap:4px 8px}.ji2-log-row>span:last-child{grid-column:1/-1}.ji2-toast{bottom:92px}}
+

@@ -89,6 +89,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: firmware-hiwifi-hc5761-25.12.7
@@ -102,7 +103,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
-          find . -maxdepth 2 -type f | sort | xargs sha256sum > sha256sums.txt
+          find . -maxdepth 2 -type f ! -name sha256sums.txt | sort | xargs sha256sum > sha256sums.txt
           cat sha256sums.txt
           gh release create "${GITHUB_REF_NAME}" \
             --title "mtun ${GITHUB_REF_NAME}" \

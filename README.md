@@ -270,6 +270,28 @@ ssh root@192.168.77.1 '
 
 ## VPS 部署（systemd）
 
+### 一键安装 / 升级（推荐）
+
+在 VPS 上以 root 执行（Debian / Ubuntu，systemd）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Antillea/JI2/main/deploy/vps/install.sh | sh
+```
+
+- 自动识别架构（`x86_64` → `amd64`，`aarch64` → `arm64`），从 Releases 下载对应二进制并对照 `sha256sums.txt` 校验。
+- KEY：未指定时，已有 `/etc/mtun/server.env` 则沿用；全新安装自动 `mtun genkey` 并在结尾打印，照抄到路由器 `/etc/mtun.conf` 即可。也可显式指定：`| KEY='<base64>' sh`。
+- 锁定版本：`| VERSION=v1.0.0 sh`（默认 `latest`，即最新正式版）。
+- 重复执行即升级：保留 `server.env` 里已有的 `KEY/LISTEN/TUN/ADDR/MTU`，旧二进制备份为 `/usr/local/bin/mtun.bak`。
+- 安装 `/usr/local/bin/mtun`、`/usr/local/sbin/mtun-vps-netup.sh`、`/etc/systemd/system/mtun.service`、`/etc/mtun/server.env`（0600），`daemon-reload` → `enable` → `restart` 并确认服务处于 active；失败时打印状态与最近日志。
+- 已启用的 `ufw` / `firewalld` 会自动放行 UDP 端口（不会主动启用防火墙，`OPEN_FW=0` 可关闭该行为）。
+- 结束后打印可直接填进路由器 `/etc/mtun.conf` 的 `SERVER='[IPv6]:8443'` 与 `SERVER='IPv4:8443'` 两种写法。
+
+可覆盖的环境变量：`VERSION`、`KEY`、`LISTEN`（默认 `:8443`）、`TUN`（`mtun0`）、`ADDR`（`10.8.0.2/24`）、`MTU`（`1360`）、`OPEN_FW`（`auto|1|0`）、`REPO`（默认 `Antillea/JI2`）。
+
+> 云厂商安全组 / 外部防火墙仍需放行 **UDP 8443**（只走 IPv6 时放行 IPv6 入站即可）。脚本只处理本机已启用的软件防火墙。
+
+### 手动部署（等价步骤）
+
 ```bash
 scp dist/mtun-linux-amd64            root@VPS:/usr/local/bin/mtun
 scp deploy/vps/mtun.service          root@VPS:/etc/systemd/system/mtun.service
@@ -384,5 +406,5 @@ mtun/
 └── deploy/
     ├── build-firmware.sh   ImageBuilder 一键把 mtun 打进 HC5761 固件（Linux x86_64）
     ├── openwrt/files/...   /usr/bin/mtun 源码外：init.d（mtun、mtunweb、mtunwifi、mtunmac）、mtun.conf、netup、hotplug、uci-defaults、etc/config/*、shadow
-    └── vps/                mtun.service、mtun-vps-netup.sh、server.env.example
+    └── vps/                install.sh（VPS 一键安装/升级）、mtun.service、mtun-vps-netup.sh、server.env.example
 ```

@@ -20,6 +20,13 @@ jobs:
           go-version: '1.27.x'
           cache: true
 
+      - name: Deploy script checks
+        run: |
+          sh -n deploy/vps/install.sh
+          sh -n deploy/vps/mtun-vps-netup.sh
+          awk '/^cat >"\$NETUP" <<.NETUP_EOF.$/{f=1;next} /^NETUP_EOF$/{f=0} f' deploy/vps/install.sh | diff -u deploy/vps/mtun-vps-netup.sh -
+          awk '/^cat >"\$UNIT" <<.UNIT_EOF.$/{f=1;next} /^UNIT_EOF$/{f=0} f' deploy/vps/install.sh | diff -u deploy/vps/mtun.service -
+
       - name: Tests and vet
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }

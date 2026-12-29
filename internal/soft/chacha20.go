@@ -3,14 +3,19 @@ package soft
 import (
 	"encoding/binary"
 	"math/bits"
+	"unsafe"
 )
 
 func putLE(b []byte, v uint32) { binary.LittleEndian.PutUint32(b, v) }
 
+func aligned4(b []byte) bool {
+	return len(b) > 0 && uintptr(unsafe.Pointer(&b[0]))&3 == 0
+}
+
 // chachaBlock runs the 20-round ChaCha20 block function on the state x
-// and writes the 64-byte output to out. The state layout is x[12]=block
-// counter, x[13..15]=nonce words.
-func chachaBlock(x *[16]uint32, out *[64]byte) {
+// and writes the 16 keystream words to out. The state layout is
+// x[12]=block counter, x[13..15]=nonce words.
+func chachaBlock(x *[16]uint32, out *[16]uint32) {
 	x0 := x[0]
 	x1 := x[1]
 	x2 := x[2]
@@ -93,22 +98,22 @@ func chachaBlock(x *[16]uint32, out *[64]byte) {
 		x9 += x14
 		x4 = bits.RotateLeft32(x4^x9, 7)
 	}
-	putLE(out[0:], x0+x[0])
-	putLE(out[4:], x1+x[1])
-	putLE(out[8:], x2+x[2])
-	putLE(out[12:], x3+x[3])
-	putLE(out[16:], x4+x[4])
-	putLE(out[20:], x5+x[5])
-	putLE(out[24:], x6+x[6])
-	putLE(out[28:], x7+x[7])
-	putLE(out[32:], x8+x[8])
-	putLE(out[36:], x9+x[9])
-	putLE(out[40:], x10+x[10])
-	putLE(out[44:], x11+x[11])
-	putLE(out[48:], x12+x[12])
-	putLE(out[52:], x13+x[13])
-	putLE(out[56:], x14+x[14])
-	putLE(out[60:], x15+x[15])
+	out[0] = x0 + x[0]
+	out[1] = x1 + x[1]
+	out[2] = x2 + x[2]
+	out[3] = x3 + x[3]
+	out[4] = x4 + x[4]
+	out[5] = x5 + x[5]
+	out[6] = x6 + x[6]
+	out[7] = x7 + x[7]
+	out[8] = x8 + x[8]
+	out[9] = x9 + x[9]
+	out[10] = x10 + x[10]
+	out[11] = x11 + x[11]
+	out[12] = x12 + x[12]
+	out[13] = x13 + x[13]
+	out[14] = x14 + x[14]
+	out[15] = x15 + x[15]
 }
 
 func chachaSetup(key *[32]byte, nonce []byte) [16]uint32 {
@@ -123,33 +128,53 @@ func chachaSetup(key *[32]byte, nonce []byte) [16]uint32 {
 	return x
 }
 
-// chachaBlockAt computes one keystream block for the given counter.
-func chachaBlockAt(key *[32]byte, nonce []byte, counter uint32, out *[64]byte) {
+// chachaBlockAt computes one keystream block (16 words) for the given counter.
+func chachaBlockAt(key *[32]byte, nonce []byte, counter uint32, out *[16]uint32) {
 	x := chachaSetup(key, nonce)
 	x[12] = counter
-	chachaBlock(&x, out)
+	chachaBlockFast(&x, out)
 }
 
-// chachaXOR XORs src with keystream starting at block counter into dst.
-// dst and src may overlap exactly (in-place).
+// chachaXOR XORs src with the keystream starting at block counter into dst.
+// dst and src may overlap exactly (in-place). The common aligned case works on
+// 32-bit words directly: encoding/binary on mipsle expands every Uint32 into
+// four byte loads/stores, which dominates the cipher's cost on that target.
 func chachaXOR(dst, src []byte, key *[32]byte, nonce []byte, counter uint32) {
 	x := chachaSetup(key, nonce)
-	var block [64]byte
-	for len(src) >= 64 {
-		x[12] = counter
-		counter++
-		chachaBlock(&x, &block)
-		for i := 0; i < 64; i += 4 {
-			putLE(dst[i:], binary.LittleEndian.Uint32(src[i:])^binary.LittleEndian.Uint32(block[i:]))
+	var ks [16]uint32
+	full := len(src) &^ 63
+	off := 0
+	if full > 0 && aligned4(dst) && aligned4(src) {
+		dp := unsafe.Pointer(&dst[0])
+		sp := unsafe.Pointer(&src[0])
+		for off < full {
+			x[12] = counter
+			counter++
+			chachaBlockFast(&x, &ks)
+			for i := 0; i < 16; i++ {
+				*(*uint32)(unsafe.Add(dp, off+4*i)) = *(*uint32)(unsafe.Add(sp, off+4*i)) ^ ks[i]
+			}
+			off += 64
 		}
-		dst = dst[64:]
-		src = src[64:]
+	} else {
+		for off < full {
+			x[12] = counter
+			counter++
+			chachaBlockFast(&x, &ks)
+			for i := 0; i < 16; i++ {
+				putLE(dst[off+4*i:], binary.LittleEndian.Uint32(src[off+4*i:])^ks[i])
+			}
+			off += 64
+		}
 	}
-	if len(src) > 0 {
+	if off < len(src) {
 		x[12] = counter
-		chachaBlock(&x, &block)
-		for i := range src {
-			dst[i] = src[i] ^ block[i]
+		chachaBlockFast(&x, &ks)
+		j := 0
+		for i := off; i < len(src); i++ {
+			w := ks[j>>2]
+			dst[i] = src[i] ^ byte(w>>(8*uint(j&3)))
+			j++
 		}
 	}
 }

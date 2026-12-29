@@ -4,7 +4,10 @@
 // golang.org/x/crypto in tests.
 package soft
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"unsafe"
+)
 
 const mask26 = 0x3ffffff
 
@@ -45,6 +48,51 @@ func (p *Poly1305) blocks(m []byte, hibit uint32) {
 	h0, h1, h2, h3, h4 := p.h0, p.h1, p.h2, p.h3, p.h4
 	r0, r1, r2, r3, r4 := p.r0, p.r1, p.r2, p.r3, p.r4
 	s1, s2, s3, s4 := p.s1, p.s2, p.s3, p.s4
+	if len(m) >= 16 && aligned4(m) {
+		// Fast path: load each 16-byte block as four 32-bit words. Packet
+		// buffers are 4-byte aligned (headerSize is 12), so this is the path
+		// the tunnel actually takes; binary.LittleEndian would otherwise
+		// expand every word into four byte loads on mipsle.
+		for len(m) >= 16 {
+			p0 := *(*uint32)(unsafe.Pointer(&m[0]))
+			p1 := *(*uint32)(unsafe.Pointer(&m[4]))
+			p2 := *(*uint32)(unsafe.Pointer(&m[8]))
+			p3 := *(*uint32)(unsafe.Pointer(&m[12]))
+			h0 += p0 & mask26
+			h1 += ((p0 >> 26) | (p1 << 6)) & mask26
+			h2 += ((p1 >> 20) | (p2 << 12)) & mask26
+			h3 += ((p2 >> 14) | (p3 << 18)) & mask26
+			h4 += (p3 >> 8) | hibit
+
+			d0 := uint64(h0)*uint64(r0) + uint64(h1)*uint64(s4) + uint64(h2)*uint64(s3) + uint64(h3)*uint64(s2) + uint64(h4)*uint64(s1)
+			d1 := uint64(h0)*uint64(r1) + uint64(h1)*uint64(r0) + uint64(h2)*uint64(s4) + uint64(h3)*uint64(s3) + uint64(h4)*uint64(s2)
+			d2 := uint64(h0)*uint64(r2) + uint64(h1)*uint64(r1) + uint64(h2)*uint64(r0) + uint64(h3)*uint64(s4) + uint64(h4)*uint64(s3)
+			d3 := uint64(h0)*uint64(r3) + uint64(h1)*uint64(r2) + uint64(h2)*uint64(r1) + uint64(h3)*uint64(r0) + uint64(h4)*uint64(s4)
+			d4 := uint64(h0)*uint64(r4) + uint64(h1)*uint64(r3) + uint64(h2)*uint64(r2) + uint64(h3)*uint64(r1) + uint64(h4)*uint64(r0)
+
+			c := d0 >> 26
+			h0 = uint32(d0) & mask26
+			d1 += c
+			c = d1 >> 26
+			h1 = uint32(d1) & mask26
+			d2 += c
+			c = d2 >> 26
+			h2 = uint32(d2) & mask26
+			d3 += c
+			c = d3 >> 26
+			h3 = uint32(d3) & mask26
+			d4 += c
+			c = d4 >> 26
+			h4 = uint32(d4) & mask26
+			h0 += uint32(c) * 5
+			c = uint64(h0 >> 26)
+			h0 &= mask26
+			h1 += uint32(c)
+			m = m[16:]
+		}
+		p.h0, p.h1, p.h2, p.h3, p.h4 = h0, h1, h2, h3, h4
+		return
+	}
 	for len(m) >= 16 {
 		h0 += le32(m[0:]) & mask26
 		h1 += (le32(m[3:]) >> 2) & mask26

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net"
+	"os"
 	"sync/atomic"
 	"time"
 )
@@ -51,43 +52,50 @@ func openData(s *session, pkt []byte) ([]byte, bool) {
 	return pt, true
 }
 
-// txLoop moves packets from the tun device into the tunnel.
-// One preallocated buffer is reused for the whole lifetime of the process.
+// txLoop moves packets from the tun device into the tunnel. The tun fd is
+// wrapped in an os.File so the runtime netpoller wakes the goroutine when a
+// packet is ready: one read syscall per packet instead of poll()+read(), and
+// no busy looping when idle.
 func txLoop(st *atomic.Pointer[session], tunFd, mtu int, keepalive time.Duration, send sendFunc) error {
 	buf := make([]byte, headerSize+mtu+tagSize)
-	lastSend := time.Now()
-	for {
-		readable, err := tunWait(tunFd, 1000)
-		if err != nil {
-			return err
-		}
-		now := time.Now()
-		if readable {
-			n, rerr := tunRead(tunFd, buf[headerSize:headerSize+mtu])
-			if rerr != nil {
-				return rerr
-			}
-			if n <= 0 {
-				continue
-			}
-			s := st.Load()
-			if s == nil {
-				continue
-			}
-			out := sealData(s, buf[:headerSize], buf[headerSize:headerSize+n])
-			_ = send(out, s)
-			lastSend = now
-			continue
-		}
-		if keepalive > 0 && now.Sub(lastSend) >= keepalive {
-			s := st.Load()
-			if s != nil {
+	f := os.NewFile(uintptr(tunFd), "tun")
+	if f == nil {
+		return errors.New("tun: invalid fd")
+	}
+	if keepalive > 0 {
+		// Keepalives are sent on their own timer instead of being piggybacked
+		// on the tun read loop, which can now block unconditionally.
+		go func() {
+			t := time.NewTicker(keepalive)
+			defer t.Stop()
+			for range t.C {
+				s := st.Load()
+				if s == nil {
+					continue
+				}
 				var kb [headerSize + tagSize]byte
 				out := sealData(s, kb[:headerSize], nil)
 				_ = send(out, s)
-				lastSend = now
 			}
+		}()
+	}
+	for {
+		n, err := f.Read(buf[headerSize : headerSize+mtu])
+		if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				continue
+			}
+			return err
 		}
+		if n <= 0 {
+			continue
+		}
+		s := st.Load()
+		if s == nil {
+			continue
+		}
+		out := sealData(s, buf[:headerSize], buf[headerSize:headerSize+n])
+		_ = send(out, s)
 	}
 }
 
@@ -121,48 +129,72 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 
 	now := time.Now()
 	sendHello(now, true)
-
-	for {
-		s := st.Load()
-		var dl time.Time
-		if s == nil {
+	dl := nextHello
+	_ = conn.SetReadDeadline(dl)
+	// rearm updates the single outstanding read deadline: on timeout, on
+	// handshake changes and (while data is flowing) only when the current
+	// deadline gets within half a poll interval. This keeps deadline timers
+	// and time.Now() calls off the per-packet path.
+	rearm := func(now time.Time) {
+		if st.Load() == nil {
 			dl = nextHello
 		} else {
 			dl = now.Add(livenessPoll)
 		}
 		_ = conn.SetReadDeadline(dl)
+	}
+	pktsSinceClock := 0
+
+	for {
+		s := st.Load()
 		n, err := conn.Read(rxBuf)
 		now = time.Now()
 		if err == nil {
+			got := false
 			switch {
 			case rxBuf[0] == msgReply && n == replyLen && pending && validReply(psk, rxBuf[:n], cr[:]):
 				sr := rxBuf[1+randSize : 1+2*randSize]
 				if ns, e := newSession(psk, cr[:], sr, false); e == nil {
 					st.Store(ns)
 					lastRecv = now
+					pktsSinceClock = 0
 					pending = false
 					tries = 0
+					rearm(now)
 					log.Printf("mtun: session established with server %s", conn.RemoteAddr())
 				}
 			case rxBuf[0] == msgData:
 				if s != nil {
 					if pt, ok := openData(s, rxBuf[:n]); ok {
-						lastRecv = now
+						got = true
 						if len(pt) > 0 {
 							tunWrite(tunFd, pt)
 						}
 					}
 				}
 			}
-		} else {
-			var ne net.Error
-			if !errors.As(err, &ne) || !ne.Timeout() {
-				// e.g. ECONNREFUSED from an ICMP port-unreachable; avoid busy looping.
-				time.Sleep(50 * time.Millisecond)
-				now = time.Now()
+			if got {
+				pktsSinceClock++
+				if pktsSinceClock >= 128 {
+					pktsSinceClock = 0
+					lastRecv = now
+					if now.Add(livenessPoll / 2).After(dl) {
+						rearm(now)
+					}
+				}
 			}
+			continue
 		}
 
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			// e.g. ECONNREFUSED from an ICMP port-unreachable; avoid busy looping.
+			time.Sleep(50 * time.Millisecond)
+			now = time.Now()
+		} else if pktsSinceClock > 0 {
+			lastRecv = now
+			pktsSinceClock = 0
+		}
 		if st.Load() == nil {
 			if !now.Before(nextHello) {
 				if tries >= helloMaxTries {
@@ -177,6 +209,7 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 			sendHello(now, true)
 			log.Printf("mtun: session timed out, re-handshaking")
 		}
+		rearm(now)
 	}
 }
 

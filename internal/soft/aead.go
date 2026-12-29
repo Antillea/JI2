@@ -50,10 +50,12 @@ func sliceForAppend(in []byte, n int) (head, tail []byte) {
 
 // tag computes the Poly1305 tag over the RFC 8439 MAC input.
 func (a *aead) tag(out *[16]byte, nonce, ct, aad []byte) {
-	var blk [64]byte
-	chachaBlockAt(&a.key, nonce, 0, &blk)
+	var ks [16]uint32
+	chachaBlockAt(&a.key, nonce, 0, &ks)
 	var polyKey [32]byte
-	copy(polyKey[:], blk[:32])
+	for i := 0; i < 8; i++ {
+		putLE(polyKey[4*i:], ks[i])
+	}
 
 	var p Poly1305
 	p.Init(&polyKey)

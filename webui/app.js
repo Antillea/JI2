@@ -155,6 +155,14 @@
     return sec + ' 秒';
   }
 
+  function fmtLease(ts) {
+    if (!ts) return '—';
+    const d = new Date(Number(ts) * 1000);
+    if (Number.isNaN(d.getTime())) return '—';
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
   function pct(used, total) {
     used = Number(used) || 0;
     total = Number(total) || 0;
@@ -162,12 +170,25 @@
     return Math.max(0, Math.min(100, (used / total) * 100));
   }
 
-  function setBar(el, p) {
+  const DOT_COUNT = 16;
+  const DOT_IDS = ['ovCpuBar', 'ovMemBar', 'ovFlashBar'];
+
+  function initDots() {
+    for (const id of DOT_IDS) {
+      const el = $(id);
+      if (!el) continue;
+      for (let i = 0; i < DOT_COUNT; i++) el.append(document.createElement('i'));
+    }
+  }
+
+  function setDots(el, p) {
     p = Math.max(0, Math.min(100, Number(p) || 0));
-    el.style.width = p.toFixed(1) + '%';
+    const on = p <= 0 ? 0 : Math.max(1, Math.round((p / 100) * DOT_COUNT));
+    Array.from(el.children).forEach((d, i) => d.classList.toggle('on', i < on));
     el.classList.remove('warn', 'danger');
     if (p >= 90) el.classList.add('danger');
     else if (p >= 75) el.classList.add('warn');
+    el.title = p.toFixed(1) + '%';
   }
 
   // ------------------------------------------------------------------ api / ui bits
@@ -363,15 +384,15 @@
     const tun = s.tunnel || {};
 
     renderTunnelPill(tun);
-    $('sideModel').textContent = sys.model || '—';
-    const rel = sys.release || '—';
+    $('sideModel').textContent = sys.model || '未知设备';
+    const rel = sys.release || '固件版本未知';
     $('sideRelease').textContent = rel;
     $('sideRelease').title = rel;
 
     // CPU + resource cards
     const cpu = Math.max(0, Math.min(100, Number(sys.cpu_pct) || 0));
     $('ovCpu').textContent = cpu.toFixed(1) + '%';
-    setBar($('ovCpuBar'), cpu);
+    setDots($('ovCpuBar'), cpu);
     const cores = Number(sys.cpu_cores) || 1;
     $('ovCpuSub').textContent = '负载 ' + Number(sys.load1 || 0).toFixed(2) + ' · ' + cores + ' 核';
 
@@ -382,12 +403,12 @@
     const memPct = pct(sys.mem_used_kb, sys.mem_total_kb);
     $('ovMem').textContent = memPct.toFixed(1) + '%';
     $('ovMemSub').textContent = '已用 ' + fmtKB(sys.mem_used_kb) + ' / ' + fmtKB(sys.mem_total_kb);
-    setBar($('ovMemBar'), memPct);
+    setDots($('ovMemBar'), memPct);
 
     const flPct = pct(sys.flash_used_kb, sys.flash_total_kb);
     $('ovFlash').textContent = flPct.toFixed(1) + '%';
     $('ovFlashSub').textContent = '已用 ' + fmtKB(sys.flash_used_kb) + ' · 余 ' + fmtKB(sys.flash_avail_kb);
-    setBar($('ovFlashBar'), flPct);
+    setDots($('ovFlashBar'), flPct);
 
     const online = state.clients.filter((c) => c.online).length;
     $('ovClients').textContent = online + ' 在线';
@@ -476,7 +497,7 @@
       ['流量累计', mono('↓ ' + fmtBytes(tun.rx_bytes) + ' · ↑ ' + fmtBytes(tun.tx_bytes))],
       ['实时速率', mono('↓ ' + fmtRate(state.rateRx) + ' · ↑ ' + fmtRate(state.rateTx))],
     ]);
-    $('ovTunLog').textContent = tun.last_log || '（暂无 mtun 日志）';
+    $('ovTunLog').textContent = tun.last_log || '暂无 mtun 日志';
   }
 
   // ------------------------------------------------------------------ tunnel page
@@ -708,14 +729,16 @@
       $('clientsEmpty').hidden = rows.length > 0;
       for (const c of rows) {
         const tr = h('tr');
-        tr.append(h('td', { text: c.hostname || '—' }));
-        tr.append(h('td', { class: 'mono', text: c.ip || '—' }));
-        tr.append(h('td', { class: 'mono', text: c.mac || '—' }));
-        const st = h('td');
+        tr.append(h('td', { class: 'cell-strong', text: c.hostname || '未命名设备' }));
+        tr.append(h('td', { class: 'col-mono', text: c.ip || '—' }));
+        tr.append(h('td', { class: 'col-mono', text: c.mac || '—' }));
+        const st = h('td', { class: 'col-status' });
         if (c.online) st.append(okTag('在线'));
-        else st.append(h('span', { class: 'dim', text: '离线 / 未知' }));
+        else st.append(h('span', { class: 'pill muted' }, h('i', { class: 'dot' }), '离线'));
         tr.append(st);
-        tr.append(h('td', { class: 'mono', text: c.expires ? new Date(c.expires * 1000).toLocaleString('zh-CN', { hour12: false }) : '—' }));
+        const dt = h('td', { class: 'col-date', text: fmtLease(c.expires) });
+        if (c.expires) dt.title = new Date(c.expires * 1000).toLocaleString('zh-CN', { hour12: false });
+        tr.append(dt);
         tb.append(tr);
       }
     } catch (e) { fail2(e); }
@@ -727,7 +750,7 @@
     const box = $('logBox');
     box.textContent = '';
     if (!lines.length) {
-      box.append(h('div', { class: 'dim', text: '没有匹配的日志' }));
+      box.append(h('div', { class: 'dim', text: query ? '没有匹配「' + query + '」的日志' : '当前没有日志输出' }));
       return;
     }
     const ql = (query || '').toLowerCase();
@@ -791,8 +814,8 @@
       const st = await api('/api/status');
       state.status = st;
       renderTunnelPill(st.tunnel);
-      $('sideModel').textContent = (st.system && st.system.model) || '—';
-      $('sideRelease').textContent = (st.system && st.system.release) || '—';
+      $('sideModel').textContent = (st.system && st.system.model) || '未知设备';
+      $('sideRelease').textContent = (st.system && st.system.release) || '固件版本未知';
       renderAbout(st);
     } catch (e) { fail2(e); }
   }
@@ -1116,6 +1139,7 @@
 
   async function boot() {
     initTheme();
+    initDots();
     bind();
     try {
       const r = await api('/api/auth');

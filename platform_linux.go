@@ -137,8 +137,9 @@ func tunRead(fd int, p []byte) (int, error) {
 }
 
 // tunWrite injects one packet; drops on EAGAIN instead of blocking.
-func tunWrite(fd int, p []byte) {
-	_, _ = unix.Write(fd, p)
+func tunWrite(fd int, p []byte) error {
+	_, err := unix.Write(fd, p)
+	return err
 }
 
 // ---- outer UDP socket ----------------------------------------------------

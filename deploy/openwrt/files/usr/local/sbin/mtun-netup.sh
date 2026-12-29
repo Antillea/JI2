@@ -19,12 +19,13 @@ MTU=${MTU:-1360}
 
 if [ "$1" = "--watch" ]; then
 	while true; do
-		# re-apply if the tun route OR the underlay (table 100) disappears
+		# re-apply if the tun route OR the underlay (table 100) disappears;
+		# 10s is plenty for a route that only vanishes on link loss / restart
 		if ! ip -4 route show table 200 default 2>/dev/null | grep -q "dev $TUN" || \
 		   ! ip -4 route show table 100 default 2>/dev/null | grep -q .; then
 			"$0" once >/dev/null 2>&1
 		fi
-		sleep 3
+		sleep 10
 	done
 fi
 

@@ -139,6 +139,10 @@
     return fmtBytes((Number(kb) || 0) * 1024);
   }
 
+  function fmtNum(n) {
+    return (Number(n) || 0).toLocaleString('en-US');
+  }
+
   function fmtRate(bps) {
     if (!bps || bps <= 0) return '0 B/s';
     return fmtBytes(bps) + '/s';
@@ -298,6 +302,7 @@
     state.pollTimer = setInterval(() => {
       if (document.hidden) return;
       if (state.page === 'overview') loadOverview(true);
+      else if (state.page === 'tunnel') refreshTunnelStatusLine();
     }, 5000);
   }
 
@@ -393,8 +398,10 @@
     const cpu = Math.max(0, Math.min(100, Number(sys.cpu_pct) || 0));
     $('ovCpu').textContent = cpu.toFixed(1) + '%';
     setDots($('ovCpuBar'), cpu);
-    const cores = Number(sys.cpu_cores) || 1;
-    $('ovCpuSub').textContent = '负载 ' + Number(sys.load1 || 0).toFixed(2) + ' · ' + cores + ' 核';
+    $('ovCpuSub').textContent = '用户 ' + (Number(sys.cpu_user_pct) || 0).toFixed(1) + '%' +
+      ' · 系统 ' + (Number(sys.cpu_sys_pct) || 0).toFixed(1) + '%' +
+      ' · 软中断 ' + (Number(sys.cpu_softirq_pct) || 0).toFixed(1) + '%' +
+      ' · 负载 ' + Number(sys.load1 || 0).toFixed(2);
 
     $('ovUptime').textContent = fmtUptime(sys.uptime_sec);
     const tm = String(sys.time || '');
@@ -496,11 +503,41 @@
       ['路由表 200', mono(tun.policy_ok ? 'default dev ' + tun.tun : '无隧道默认路由')],
       ['流量累计', mono('↓ ' + fmtBytes(tun.rx_bytes) + ' · ↑ ' + fmtBytes(tun.tx_bytes))],
       ['实时速率', mono('↓ ' + fmtRate(state.rateRx) + ' · ↑ ' + fmtRate(state.rateTx))],
+      ['进程 CPU', mono((Number(tun.proc_cpu_pct) || 0).toFixed(1) + '% 单核 · RSS ' + fmtKB(tun.rss_kb))],
     ]);
     $('ovTunLog').textContent = tun.last_log || '暂无 mtun 日志';
   }
 
   // ------------------------------------------------------------------ tunnel page
+
+  function renderTunMetrics(t) {
+    const proc = t.proc || {};
+    const udp = t.udp || {};
+    const age = $('tunProcAge');
+    if (age) {
+      if (proc.present) age.textContent = '运行 ' + fmtUptime(proc.uptime_sec) + ' · 5 秒刷新';
+      else age.textContent = t.running ? '等待进程上报…' : '进程未运行';
+    }
+    fillKV($('tunProcStats'), [
+      ['进程 CPU', mono((Number(t.proc_cpu_pct) || 0).toFixed(1) + '% 单核')],
+      ['收发数据包', mono('收 ' + fmtNum(proc.rx_packets) + ' · 发 ' + fmtNum(proc.tx_packets))],
+      ['发送失败', mono(fmtNum(proc.tx_errors) + ' 次 · 保活 ' + fmtNum(proc.keepalive_tx))],
+      ['重放 / 过旧', mono(fmtNum(proc.rx_replay) + ' 包')],
+      ['认证失败', mono(fmtNum(proc.rx_auth_fail) + ' 包')],
+      ['无会话丢弃', mono(fmtNum(proc.rx_no_session) + ' 包')],
+      ['TUN 写入失败', mono(fmtNum(proc.tun_write_err) + ' 包')],
+      ['握手', mono('成功 ' + fmtNum(proc.handshake_ok) + ' · 超时 ' + fmtNum(proc.handshake_timeout))],
+    ]);
+    fillKV($('tunKernelStats'), [
+      ['TUN 收 / 发', mono(fmtNum(t.rx_packets) + ' / ' + fmtNum(t.tx_packets) + ' 包')],
+      ['TUN 丢 / 错', mono('丢 ↓' + fmtNum(t.rx_dropped) + ' ↑' + fmtNum(t.tx_dropped) +
+        ' · 错 ↓' + fmtNum(t.rx_errors) + ' ↑' + fmtNum(t.tx_errors))],
+      ['UDP 收发', mono('收 ' + fmtNum(udp.in_datagrams) + ' · 发 ' + fmtNum(udp.out_datagrams))],
+      ['UDP 接收错误', mono('InErrors ' + fmtNum(udp.in_errors) + ' · Rcvbuf ' + fmtNum(udp.rcvbuf_errors))],
+      ['UDP 发送错误', mono('Sndbuf ' + fmtNum(udp.sndbuf_errors) + ' · NoPorts ' + fmtNum(udp.no_ports))],
+      ['软中断丢包', mono(fmtNum(udp.softnet_dropped) + '（softnet）')],
+    ]);
+  }
 
   function renderTunStatusLine(t) {
     if (!t) { $('tunStatusLine').textContent = '—'; return; }
@@ -509,6 +546,7 @@
     else if (t.running) s = '运行中 · PID ' + t.pid + ' · ' + fmtKB(t.rss_kb) + (t.policy_ok ? ' · 策略路由已生效' : ' · 策略路由未生效');
     else s = '已停止';
     $('tunStatusLine').textContent = s;
+    renderTunMetrics(t);
   }
 
   async function loadTunnel() {

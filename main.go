@@ -98,6 +98,7 @@ func runClient(args []string) {
 		fatal(err)
 	}
 	installSignalHandler()
+	startStatsWriter("client")
 
 	var st atomic.Pointer[session]
 	go clientRx(&st, conn, psk, tunFd, *keepalive)
@@ -145,6 +146,7 @@ func runServer(args []string) {
 		fatal(err)
 	}
 	installSignalHandler()
+	startStatsWriter("server")
 
 	var st atomic.Pointer[session]
 	go serverRx(&st, conn, psk, tunFd)

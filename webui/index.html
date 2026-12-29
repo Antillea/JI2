@@ -310,6 +310,23 @@
               <div class="notice">如果 WAN 口没有链路或上游没有下发 IPv6，隧道无法建立。请先用网线连接 WAN 口，并在「网络」页确认 WAN 状态。</div>
             </div>
           </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2>隧道进程统计</h2>
+                <span class="hint-inline" id="tunProcAge">等待上报…</span>
+              </div>
+              <dl class="kv" id="tunProcStats"></dl>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2>接口与内核统计</h2>
+                <span class="hint-inline">自启动累计</span>
+              </div>
+              <dl class="kv" id="tunKernelStats"></dl>
+            </div>
+          </div>
         </section>
 
         <!-- ============================= network ============================= -->

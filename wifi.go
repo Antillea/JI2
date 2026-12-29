@@ -354,6 +354,7 @@ func (a *webApp) handleWirelessSave(w *webResp, r *webReq) {
 		writeErr(w, statusInternalServerError, "提交无线配置失败："+err.Error())
 		return
 	}
+	a.cache.clear()
 	msg := "无线配置已保存并应用"
 	reloaded := true
 	if _, err := a.run(ctx, "/sbin/wifi", "reload"); err != nil {

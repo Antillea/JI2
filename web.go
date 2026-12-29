@@ -63,9 +63,15 @@ type webApp struct {
 	reloadDelay time.Duration
 	opMu        sync.Mutex
 
+	cache *webCache
+
 	cpuMu   sync.Mutex
 	cpuPrev cpuSample
 	cpuHave bool
+
+	procMu   sync.Mutex
+	procPrev procCPUSample
+	procHave bool
 }
 
 func newWebApp() *webApp {
@@ -83,6 +89,7 @@ func newWebApp() *webApp {
 		fails:       newLoginFailures(),
 		failDelay:   400 * time.Millisecond,
 		reloadDelay: 1200 * time.Millisecond,
+		cache:       newWebCache(),
 	}
 }
 
@@ -166,8 +173,23 @@ func readMeminfo() map[string]uint64 {
 }
 
 type cpuSample struct {
-	total uint64
-	idle  uint64
+	total   uint64
+	idle    uint64
+	user    uint64 // user + nice
+	sys     uint64
+	iowait  uint64
+	irq     uint64
+	softirq uint64
+}
+
+// cpuBreakdown is the share of CPU time by category over the last sampling
+// interval (percent of the whole machine; 100 = all cores busy).
+type cpuBreakdown struct {
+	UserPct    float64
+	SysPct     float64
+	SoftirqPct float64
+	IrqPct     float64
+	IowaitPct  float64
 }
 
 // readCPUSample parses the aggregate "cpu" line of /proc/stat.
@@ -186,45 +208,139 @@ func readCPUSample() (cpuSample, bool) {
 			}
 			total += n
 		}
-		idle, _ := strconv.ParseUint(f[4], 10, 64)
-		if len(f) > 5 {
-			if iow, err := strconv.ParseUint(f[5], 10, 64); err == nil {
-				idle += iow
+		num := func(i int) uint64 {
+			if i < len(f) {
+				n, _ := strconv.ParseUint(f[i], 10, 64)
+				return n
 			}
+			return 0
 		}
-		return cpuSample{total: total, idle: idle}, total > 0
+		// /proc/stat order: user nice system idle iowait irq softirq [steal ...]
+		user := num(1) + num(2)
+		idle, iowait := num(4), num(5)
+		s := cpuSample{
+			total:   total,
+			idle:    idle + iowait,
+			user:    user,
+			sys:     num(3),
+			iowait:  iowait,
+			irq:     num(6),
+			softirq: num(7),
+		}
+		return s, total > 0
 	}
 	return cpuSample{}, false
 }
 
-// cpuPercent returns CPU utilisation since the previous sample. The first call
-// reports the average since boot. It returns 0 when /proc/stat is unavailable.
-func (a *webApp) cpuPercent() float64 {
+// cpuStats returns overall CPU utilisation and the per-category breakdown
+// since the previous sample. The first call reports the average since boot.
+func (a *webApp) cpuStats() (float64, cpuBreakdown) {
 	cur, ok := readCPUSample()
 	if !ok {
-		return 0
+		return 0, cpuBreakdown{}
 	}
 	a.cpuMu.Lock()
 	defer a.cpuMu.Unlock()
+
 	var p float64
-	if a.cpuHave && cur.total > a.cpuPrev.total {
-		dt := cur.total - a.cpuPrev.total
-		di := cur.idle - a.cpuPrev.idle
-		if dt > 0 && di <= dt {
-			p = 100 * float64(dt-di) / float64(dt)
-		}
-	} else if cur.total > 0 && cur.idle <= cur.total {
-		p = 100 * float64(cur.total-cur.idle) / float64(cur.total)
+	var b cpuBreakdown
+	havePrev := a.cpuHave && cur.total > a.cpuPrev.total
+	prev := a.cpuPrev
+	var dt uint64
+	if havePrev {
+		dt = cur.total - prev.total
+	} else if cur.total > 0 {
+		dt = cur.total
+		prev = cpuSample{}
 	}
-	a.cpuPrev = cur
-	a.cpuHave = true
+
+	if dt > 0 {
+		diff := func(c, pv uint64) uint64 {
+			if c < pv {
+				return 0
+			}
+			return c - pv
+		}
+		busy := diff(cur.total, prev.total) - diff(cur.idle, prev.idle)
+		if busy <= dt {
+			p = 100 * float64(busy) / float64(dt)
+		}
+		share := func(c, pv uint64) float64 {
+			v := 100 * float64(diff(c, pv)) / float64(dt)
+			if v < 0 {
+				return 0
+			}
+			if v > 100 {
+				return 100
+			}
+			return v
+		}
+		b = cpuBreakdown{
+			UserPct:    share(cur.user, prev.user),
+			SysPct:     share(cur.sys, prev.sys),
+			SoftirqPct: share(cur.softirq, prev.softirq),
+			IrqPct:     share(cur.irq, prev.irq),
+			IowaitPct:  share(cur.iowait, prev.iowait),
+		}
+	}
 	if p < 0 {
 		p = 0
 	}
 	if p > 100 {
 		p = 100
 	}
-	return p
+	a.cpuPrev = cur
+	a.cpuHave = true
+	return p, b
+}
+
+// clockTicksPerSec is Linux USER_HZ on the targets mtun runs on (100 on MIPS,
+// x86, arm64). The web console only uses it to report the tunnel process CPU.
+const clockTicksPerSec = 100
+
+type procCPUSample struct {
+	pid   int
+	ticks uint64
+	at    time.Time
+}
+
+// tunnelProcCPU returns the tunnel client's CPU usage as percent of one core
+// over the interval since the previous sample.
+func (a *webApp) tunnelProcCPU(pid int) float64 {
+	if pid <= 0 {
+		return 0
+	}
+	raw := readTextFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if i := strings.LastIndexByte(raw, ')'); i >= 0 && i+2 <= len(raw) {
+		f := strings.Fields(raw[i+1:])
+		// f[0] is field 3 (state); utime/stime are fields 14/15 -> f[11]/f[12]
+		if len(f) >= 13 {
+			u, err1 := strconv.ParseUint(f[11], 10, 64)
+			s, err2 := strconv.ParseUint(f[12], 10, 64)
+			if err1 == nil && err2 == nil {
+				ticks := u + s
+				now := a.now()
+				a.procMu.Lock()
+				pct := 0.0
+				if a.procHave && a.procPrev.pid == pid && a.procPrev.ticks <= ticks {
+					if secs := now.Sub(a.procPrev.at).Seconds(); secs > 0 {
+						pct = 100 * float64(ticks-a.procPrev.ticks) / (float64(clockTicksPerSec) * secs)
+					}
+				}
+				a.procPrev = procCPUSample{pid: pid, ticks: ticks, at: now}
+				a.procHave = true
+				a.procMu.Unlock()
+				if pct < 0 {
+					pct = 0
+				}
+				if pct > 100 {
+					pct = 100
+				}
+				return pct
+			}
+		}
+	}
+	return 0
 }
 
 func firstLine(s string) string {
@@ -770,24 +886,29 @@ func validateTunInput(in tunInput, cur tunConf) (tunConf, error) {
 // ---------------------------------------------------------------------------
 
 type webSysStatus struct {
-	Hostname     string  `json:"hostname"`
-	Model        string  `json:"model"`
-	Release      string  `json:"release"`
-	Kernel       string  `json:"kernel"`
-	Arch         string  `json:"arch"`
-	UptimeSec    uint64  `json:"uptime_sec"`
-	Time         string  `json:"time"`
-	CPUPct       float64 `json:"cpu_pct"`
-	CPUCores     int     `json:"cpu_cores"`
-	Load1        float64 `json:"load1"`
-	Load5        float64 `json:"load5"`
-	Load15       float64 `json:"load15"`
-	MemTotalKB   uint64  `json:"mem_total_kb"`
-	MemAvailKB   uint64  `json:"mem_avail_kb"`
-	MemUsedKB    uint64  `json:"mem_used_kb"`
-	FlashTotalKB uint64  `json:"flash_total_kb"`
-	FlashUsedKB  uint64  `json:"flash_used_kb"`
-	FlashAvailKB uint64  `json:"flash_avail_kb"`
+	Hostname      string  `json:"hostname"`
+	Model         string  `json:"model"`
+	Release       string  `json:"release"`
+	Kernel        string  `json:"kernel"`
+	Arch          string  `json:"arch"`
+	UptimeSec     uint64  `json:"uptime_sec"`
+	Time          string  `json:"time"`
+	CPUPct        float64 `json:"cpu_pct"`
+	CPUUserPct    float64 `json:"cpu_user_pct"`
+	CPUSysPct     float64 `json:"cpu_sys_pct"`
+	CPUSoftirqPct float64 `json:"cpu_softirq_pct"`
+	CPUIrqPct     float64 `json:"cpu_irq_pct"`
+	CPUIowaitPct  float64 `json:"cpu_iowait_pct"`
+	CPUCores      int     `json:"cpu_cores"`
+	Load1         float64 `json:"load1"`
+	Load5         float64 `json:"load5"`
+	Load15        float64 `json:"load15"`
+	MemTotalKB    uint64  `json:"mem_total_kb"`
+	MemAvailKB    uint64  `json:"mem_avail_kb"`
+	MemUsedKB     uint64  `json:"mem_used_kb"`
+	FlashTotalKB  uint64  `json:"flash_total_kb"`
+	FlashUsedKB   uint64  `json:"flash_used_kb"`
+	FlashAvailKB  uint64  `json:"flash_avail_kb"`
 }
 
 type webWANStatus struct {
@@ -812,25 +933,69 @@ type webNetStatus struct {
 	DefaultV6  string       `json:"default_v6"`
 }
 
+// webProcStats mirrors /tmp/mtun.stats, the tunnel process's own counters
+// (written by the client/server every 5s). It lets the console distinguish
+// "packet never reached the tunnel" from "packet was dropped inside mtun".
+type webProcStats struct {
+	Present          bool   `json:"present"`
+	Role             string `json:"role"`
+	PID              int    `json:"pid"`
+	UptimeSec        uint64 `json:"uptime_sec"`
+	TxPackets        uint64 `json:"tx_packets"`
+	TxErrors         uint64 `json:"tx_errors"`
+	KeepaliveTx      uint64 `json:"keepalive_tx"`
+	RxPackets        uint64 `json:"rx_packets"`
+	RxReplay         uint64 `json:"rx_replay"`
+	RxAuthFail       uint64 `json:"rx_auth_fail"`
+	RxNoSession      uint64 `json:"rx_no_session"`
+	RxBad            uint64 `json:"rx_bad"`
+	TunWriteErr      uint64 `json:"tun_write_err"`
+	HandshakeOK      uint64 `json:"handshake_ok"`
+	HandshakeTimeout uint64 `json:"handshake_timeout"`
+	Updated          int64  `json:"updated"`
+}
+
+// webUDPStats carries kernel-side drop/error counters from /proc/net/snmp and
+// /proc/net/softnet_stat (system-wide, since boot).
+type webUDPStats struct {
+	InDatagrams    uint64 `json:"in_datagrams"`
+	OutDatagrams   uint64 `json:"out_datagrams"`
+	InErrors       uint64 `json:"in_errors"`
+	NoPorts        uint64 `json:"no_ports"`
+	RcvbufErrors   uint64 `json:"rcvbuf_errors"`
+	SndbufErrors   uint64 `json:"sndbuf_errors"`
+	InCsumErrors   uint64 `json:"in_csum_errors"`
+	SoftnetDropped uint64 `json:"softnet_dropped"`
+}
+
 type webTunStatus struct {
-	Configured bool   `json:"configured"`
-	Running    bool   `json:"running"`
-	PID        int    `json:"pid"`
-	RSSKB      uint64 `json:"rss_kb"`
-	Server     string `json:"server"`
-	Tun        string `json:"tun"`
-	Addr       string `json:"addr"`
-	MTU        string `json:"mtu"`
-	Mark       string `json:"mark"`
-	LAN        string `json:"lan"`
-	KeySet     bool   `json:"key_set"`
-	IfaceUp    bool   `json:"iface_up"`
-	RxBytes    uint64 `json:"rx_bytes"`
-	TxBytes    uint64 `json:"tx_bytes"`
-	PolicyOK   bool   `json:"policy_ok"`
-	RuleOK     bool   `json:"rule_ok"`
-	UnderlayOK bool   `json:"underlay_ok"`
-	LastLog    string `json:"last_log"`
+	Configured bool         `json:"configured"`
+	Running    bool         `json:"running"`
+	PID        int          `json:"pid"`
+	RSSKB      uint64       `json:"rss_kb"`
+	Server     string       `json:"server"`
+	Tun        string       `json:"tun"`
+	Addr       string       `json:"addr"`
+	MTU        string       `json:"mtu"`
+	Mark       string       `json:"mark"`
+	LAN        string       `json:"lan"`
+	KeySet     bool         `json:"key_set"`
+	IfaceUp    bool         `json:"iface_up"`
+	RxBytes    uint64       `json:"rx_bytes"`
+	TxBytes    uint64       `json:"tx_bytes"`
+	RxPackets  uint64       `json:"rx_packets"`
+	TxPackets  uint64       `json:"tx_packets"`
+	RxDropped  uint64       `json:"rx_dropped"`
+	TxDropped  uint64       `json:"tx_dropped"`
+	RxErrors   uint64       `json:"rx_errors"`
+	TxErrors   uint64       `json:"tx_errors"`
+	ProcCPUPct float64      `json:"proc_cpu_pct"`
+	Proc       webProcStats `json:"proc"`
+	UDP        webUDPStats  `json:"udp"`
+	PolicyOK   bool         `json:"policy_ok"`
+	RuleOK     bool         `json:"rule_ok"`
+	UnderlayOK bool         `json:"underlay_ok"`
+	LastLog    string       `json:"last_log"`
 }
 
 type webStatus struct {
@@ -840,7 +1005,7 @@ type webStatus struct {
 }
 
 func (a *webApp) uciGet(ctx context.Context, key string) string {
-	out, err := a.run(ctx, "uci", "-q", "get", key)
+	out, err := a.cachedRun(ctx, cacheTTLConfig, "uci", "-q", "get", key)
 	if err != nil {
 		return ""
 	}
@@ -904,7 +1069,10 @@ func (a *webApp) readSysStatus() webSysStatus {
 	}
 	s.FlashTotalKB, s.FlashUsedKB, s.FlashAvailKB = fs.TotalKB, fs.UsedKB, fs.AvailKB
 
-	s.CPUPct = a.cpuPercent()
+	var bd cpuBreakdown
+	s.CPUPct, bd = a.cpuStats()
+	s.CPUUserPct, s.CPUSysPct, s.CPUSoftirqPct = bd.UserPct, bd.SysPct, bd.SoftirqPct
+	s.CPUIrqPct, s.CPUIowaitPct = bd.IrqPct, bd.IowaitPct
 	s.CPUCores = runtime.NumCPU()
 	s.Time = a.now().Format("2006-01-02 15:04:05")
 	return s
@@ -912,7 +1080,7 @@ func (a *webApp) readSysStatus() webSysStatus {
 
 func (a *webApp) ifaceStatus(ctx context.Context, name string) webWANStatus {
 	st := webWANStatus{IPv4: []string{}, IPv6: []string{}, DNS: []string{}}
-	out, err := a.run(ctx, "ubus", "call", "network.interface."+name, "status")
+	out, err := a.cachedRun(ctx, cacheTTLDynamic, "ubus", "call", "network.interface."+name, "status")
 	if err == nil {
 		var u struct {
 			Up       bool   `json:"up"`
@@ -1000,7 +1168,7 @@ func (a *webApp) ifaceStatus(ctx context.Context, name string) webWANStatus {
 }
 
 func (a *webApp) lastTunnelLog(ctx context.Context) string {
-	out, err := a.run(ctx, "logread")
+	out, err := a.cachedRun(ctx, cacheTTLDynamic, "logread")
 	if err != nil {
 		return ""
 	}
@@ -1038,23 +1206,149 @@ func (a *webApp) readTunStatus(ctx context.Context) webTunStatus {
 		t.Running = true
 		t.PID = pid
 		t.RSSKB = rss
+		t.ProcCPUPct = a.tunnelProcCPU(pid)
 	}
 	if ifi, err := net.InterfaceByName(conf.Tun); err == nil {
 		t.IfaceUp = ifi.Flags&net.FlagUp != 0
-		if v, err := strconv.ParseUint(readTextFile("/sys/class/net/"+conf.Tun+"/statistics/rx_bytes"), 10, 64); err == nil {
-			t.RxBytes = v
-		}
-		if v, err := strconv.ParseUint(readTextFile("/sys/class/net/"+conf.Tun+"/statistics/tx_bytes"), 10, 64); err == nil {
-			t.TxBytes = v
-		}
+		base := "/sys/class/net/" + conf.Tun + "/statistics/"
+		t.RxBytes = readCounterFile(base + "rx_bytes")
+		t.TxBytes = readCounterFile(base + "tx_bytes")
+		t.RxPackets = readCounterFile(base + "rx_packets")
+		t.TxPackets = readCounterFile(base + "tx_packets")
+		t.RxDropped = readCounterFile(base + "rx_dropped")
+		t.TxDropped = readCounterFile(base + "tx_dropped")
+		t.RxErrors = readCounterFile(base + "rx_errors")
+		t.TxErrors = readCounterFile(base + "tx_errors")
 	}
-	rules := a.runS(ctx, "ip", "rule", "show")
+	rules := a.cachedRunS(ctx, cacheTTLDynamic, "ip", "rule", "show")
 	t.RuleOK = strings.Contains(rules, "lookup 200")
-	t.UnderlayOK = strings.TrimSpace(a.runS(ctx, "ip", "-4", "route", "show", "table", "100", "default")) != ""
-	t200 := a.runS(ctx, "ip", "-4", "route", "show", "table", "200", "default")
+	t.UnderlayOK = strings.TrimSpace(a.cachedRunS(ctx, cacheTTLDynamic, "ip", "-4", "route", "show", "table", "100", "default")) != ""
+	t200 := a.cachedRunS(ctx, cacheTTLDynamic, "ip", "-4", "route", "show", "table", "200", "default")
 	t.PolicyOK = t.RuleOK && strings.Contains(t200, "dev "+conf.Tun)
 	t.LastLog = a.lastTunnelLog(ctx)
+	t.Proc = a.readProcStats()
+	t.UDP = readUDPStats()
 	return t
+}
+
+func readCounterFile(path string) uint64 {
+	v, err := strconv.ParseUint(readTextFile(path), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func parseU64(s string) uint64 {
+	v, _ := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+	return v
+}
+
+// readProcStats parses statsPath written by the tunnel client/server process.
+func (a *webApp) readProcStats() webProcStats {
+	return parseProcStats(readTextFile(statsPath), a.now())
+}
+
+// parseProcStats decodes a stats snapshot. Snapshots older than three write
+// intervals are treated as absent so a stopped tunnel doesn't keep showing
+// stale counters.
+func parseProcStats(raw string, now time.Time) webProcStats {
+	kv := parseKeyVal(raw)
+	var p webProcStats
+	if len(kv) == 0 {
+		return p
+	}
+	p.Role = kv["role"]
+	p.PID = atoiDefault(kv["pid"], 0)
+	updated := int64(parseU64(kv["updated"]))
+	p.Updated = updated
+	if updated == 0 || now.Unix()-updated > int64(3*statsInterval/time.Second) {
+		return webProcStats{}
+	}
+	p.Present = true
+	if started := parseU64(kv["started"]); started > 0 {
+		if unix := now.Unix(); unix > int64(started) {
+			p.UptimeSec = uint64(unix) - started
+		}
+	}
+	p.TxPackets = parseU64(kv["tx_packets"])
+	p.TxErrors = parseU64(kv["tx_errors"])
+	p.KeepaliveTx = parseU64(kv["keepalive_tx"])
+	p.RxPackets = parseU64(kv["rx_packets"])
+	p.RxReplay = parseU64(kv["rx_replay"])
+	p.RxAuthFail = parseU64(kv["rx_auth_fail"])
+	p.RxNoSession = parseU64(kv["rx_no_session"])
+	p.RxBad = parseU64(kv["rx_bad"])
+	p.TunWriteErr = parseU64(kv["tun_write_err"])
+	p.HandshakeOK = parseU64(kv["handshake_ok"])
+	p.HandshakeTimeout = parseU64(kv["handshake_timeout"])
+	return p
+}
+
+// readUDPStats parses the Udp rows of /proc/net/snmp (IPv4) and Udp6 entries
+// of /proc/net/snmp6 (IPv6), combined, plus the softnet drop counter. The
+// tunnel's outer socket is IPv6, so the Udp6 counters are the important ones.
+// All values are system-wide and cumulative since boot.
+func readUDPStats() webUDPStats {
+	var u webUDPStats
+	lines := strings.Split(readTextFile("/proc/net/snmp"), "\n")
+	for i := 0; i+1 < len(lines); i++ {
+		if !strings.HasPrefix(lines[i], "Udp:") || !strings.HasPrefix(lines[i+1], "Udp:") {
+			continue
+		}
+		hdr := strings.Fields(lines[i])
+		val := strings.Fields(lines[i+1])
+		m := map[string]uint64{}
+		for j := 1; j < len(hdr) && j < len(val); j++ {
+			if n, err := strconv.ParseUint(val[j], 10, 64); err == nil {
+				m[hdr[j]] = n
+			}
+		}
+		u.InDatagrams = m["InDatagrams"]
+		u.OutDatagrams = m["OutDatagrams"]
+		u.InErrors = m["InErrors"]
+		u.NoPorts = m["NoPorts"]
+		u.RcvbufErrors = m["RcvbufErrors"]
+		u.SndbufErrors = m["SndbufErrors"]
+		u.InCsumErrors = m["InCsumErrors"]
+		break
+	}
+	for _, line := range strings.Split(readTextFile("/proc/net/snmp6"), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 || !strings.HasPrefix(f[0], "Udp6") {
+			continue
+		}
+		n, err := strconv.ParseUint(f[1], 10, 64)
+		if err != nil {
+			continue
+		}
+		switch f[0] {
+		case "Udp6InDatagrams":
+			u.InDatagrams += n
+		case "Udp6OutDatagrams":
+			u.OutDatagrams += n
+		case "Udp6InErrors":
+			u.InErrors += n
+		case "Udp6NoPorts":
+			u.NoPorts += n
+		case "Udp6RcvbufErrors":
+			u.RcvbufErrors += n
+		case "Udp6SndbufErrors":
+			u.SndbufErrors += n
+		case "Udp6InCsumErrors":
+			u.InCsumErrors += n
+		}
+	}
+	for _, line := range strings.Split(readTextFile("/proc/net/softnet_stat"), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		if n, err := strconv.ParseUint(f[1], 16, 64); err == nil {
+			u.SoftnetDropped += n
+		}
+	}
+	return u
 }
 
 func (a *webApp) buildStatus(ctx context.Context) webStatus {
@@ -1072,8 +1366,8 @@ func (a *webApp) buildStatus(ctx context.Context) webStatus {
 	}
 	ws.Network.WAN = a.ifaceStatus(ctx, "wan")
 	ws.Network.WAN6 = a.ifaceStatus(ctx, "wan6")
-	ws.Network.DefaultV4 = firstLine(a.runS(ctx, "ip", "-4", "route", "show", "default"))
-	ws.Network.DefaultV6 = firstLine(a.runS(ctx, "ip", "-6", "route", "show", "default"))
+	ws.Network.DefaultV4 = firstLine(a.cachedRunS(ctx, cacheTTLDynamic, "ip", "-4", "route", "show", "default"))
+	ws.Network.DefaultV6 = firstLine(a.cachedRunS(ctx, cacheTTLDynamic, "ip", "-6", "route", "show", "default"))
 
 	ws.Tunnel = a.readTunStatus(ctx)
 	return ws
@@ -1200,6 +1494,7 @@ func (a *webApp) handleTunnelSave(w *webResp, r *webReq) {
 	}
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	defer a.cache.clear()
 
 	cur := a.readTunConf()
 	conf, err := validateTunInput(in, cur)
@@ -1315,6 +1610,7 @@ func (a *webApp) handleTunnelAction(w *webResp, r *webReq) {
 		writeErr(w, statusBadRequest, err.Error())
 		return
 	}
+	defer a.cache.clear()
 	ctx := r.Context()
 	switch in.Action {
 	case "genkey":
@@ -1405,8 +1701,8 @@ func (a *webApp) handleNetworkGet(w *webResp, r *webReq) {
 		"dns_servers": a.readDNSServers(ctx),
 		"wan":         a.ifaceStatus(ctx, "wan"),
 		"wan6":        a.ifaceStatus(ctx, "wan6"),
-		"default_v4":  firstLine(a.runS(ctx, "ip", "-4", "route", "show", "default")),
-		"default_v6":  firstLine(a.runS(ctx, "ip", "-6", "route", "show", "default")),
+		"default_v4":  firstLine(a.cachedRunS(ctx, cacheTTLDynamic, "ip", "-4", "route", "show", "default")),
+		"default_v6":  firstLine(a.cachedRunS(ctx, cacheTTLDynamic, "ip", "-6", "route", "show", "default")),
 	})
 }
 
@@ -1513,6 +1809,7 @@ func (a *webApp) handleNetworkSave(w *webResp, r *webReq) {
 	}
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	defer a.cache.clear()
 	ctx := r.Context()
 
 	oldIP := a.uciGet(ctx, "network.lan.ipaddr")
@@ -1745,6 +2042,7 @@ func (a *webApp) handleSystemAction(w *webResp, r *webReq) {
 		writeErr(w, statusBadRequest, err.Error())
 		return
 	}
+	defer a.cache.clear()
 	ctx := r.Context()
 	switch in.Action {
 	case "reboot":

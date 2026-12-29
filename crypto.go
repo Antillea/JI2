@@ -3,8 +3,6 @@ package main
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-
-	"mtun/internal/soft"
 )
 
 const (
@@ -80,11 +78,11 @@ func deriveKey(psk []byte, label, cr, sr []byte) []byte {
 // newSession derives the two direction keys and builds the cipher state.
 // server=true means tx=s2c, rx=c2s; server=false means tx=c2s, rx=s2c.
 func newSession(psk, cr, sr []byte, server bool) (*session, error) {
-	c2s, err := soft.NewAEAD(deriveKey(psk, labelC2S, cr, sr))
+	c2s, err := newAEAD(deriveKey(psk, labelC2S, cr, sr))
 	if err != nil {
 		return nil, err
 	}
-	s2c, err := soft.NewAEAD(deriveKey(psk, labelS2C, cr, sr))
+	s2c, err := newAEAD(deriveKey(psk, labelS2C, cr, sr))
 	if err != nil {
 		return nil, err
 	}

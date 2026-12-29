@@ -18,7 +18,8 @@
 #
 # 脚本做的事：按架构下载 Release 二进制并校验 sha256 -> 安装 /usr/local/bin/mtun、
 # /usr/local/sbin/mtun-vps-netup.sh、/etc/systemd/system/mtun.service、
-# /etc/mtun/server.env(0600) -> daemon-reload -> enable --now -> 检查是否 active。
+# /etc/mtun/server.env(0600)、/etc/sysctl.d/90-mtun.conf（放大 UDP socket 缓冲上限）
+# -> daemon-reload -> enable --now -> 检查是否 active。
 # 重复执行即升级：保留 server.env 里已有的 KEY/LISTEN/TUN/ADDR/MTU，旧二进制备份为 mtun.bak。
 
 set -eu
@@ -253,6 +254,20 @@ case "$OPEN_FW" in
 	fi
 	;;
 esac
+
+# ---------- UDP socket buffer ceiling for the server's 4 MB buffers ----------
+SYSCTL="$PREFIX/etc/sysctl.d/90-mtun.conf"
+mkdir -p "$(dirname "$SYSCTL")"
+cat >"$SYSCTL" <<'SYSCTL_EOF'
+# mtun server sets 4 MB UDP socket buffers; the default rmem_max/wmem_max caps
+# them, which shows up as Udp6RcvbufErrors / Udp6SndbufErrors in the console
+net.core.rmem_max=4194304
+net.core.wmem_max=4194304
+SYSCTL_EOF
+chmod 0644 "$SYSCTL"
+if [ -z "$PREFIX" ]; then
+	sysctl -q --system >/dev/null 2>&1 || sysctl -q -p "$SYSCTL" >/dev/null 2>&1 || say "提示: sysctl 应用失败，重启后由 systemd-sysctl 生效" >&2
+fi
 
 # ---------- 启动并检查 ----------
 systemctl daemon-reload

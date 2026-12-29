@@ -8,12 +8,17 @@
 
 - **传输**：UDP（外层走 IPv6 到 VPS），内层承载原始 IPv4 包
 - **加密**：ChaCha20-Poly1305（RFC 8439），每方向独立密钥，64-bit 计数器 nonce；
-  自带 `internal/soft` 纯 Go 实现（5×26-bit limb Poly1305；mipsle 上 ChaCha20 核心、
+  mipsle 路由器上使用自带 `internal/soft` 实现（5×26-bit limb Poly1305；ChaCha20 核心、
   ChaCha20+XOR 融合循环与 Poly1305 多块循环为手写 MIPS32 汇编，Poly1305 用 MIPS32r2
   `MADD` 乘加；对齐缓冲走字读写快路径），规避 Go 标准库在 mipsle 上回退到 64-bit
-  通用慢路径的问题
+  通用慢路径的问题；VPS（amd64/arm64 等非 MIPS 平台）自动切到
+  `x/crypto/chacha20poly1305` 的原生汇编实现，线格式完全一致
 - **握手**：1-RTT，PSK + 双向随机数，HMAC-SHA256 认证，密钥由握手随机数派生
-- **抗重放**：2048 位滑动窗口
+- **抗重放**：2048 位环形窗口（按计数器取模定位，顺序包推进 O(1)，跳号只清空中间槽位）
+- **可观测性**：进程内计数器（收发数据包、发送失败、重放/过旧、认证失败、无会话丢弃、
+  TUN 写入失败、握手成功/超时、保活）每 5 秒原子快照到 `/tmp/mtun.stats`；Web 控制台汇总
+  这些计数与 TUN 接口计数、内核 UDP/snmp 与 softnet 丢包、CPU 用户/系统/软中断分项、
+  隧道进程 CPU 占比
 - **热路径零分配**：每方向一个预分配缓冲区，`Seal/Open` 原地加解密
 - **内存**：真机实测 VmRSS ≈ **2.2–2.3 MB / 进程**（idle），包处理路径无堆分配
 - **二进制**：2.4–2.8 MB（stripped）；mipsle 版为纯 Go 静态链接，无 cgo / 无 libc 依赖
@@ -143,7 +148,7 @@ EXTRA_PACKAGES="tcpdump" sh deploy/build-firmware.sh
 - **拨号**：`ppp`、`ppp-mod-pppoe`（WAN 是 DHCP 用不到）
 - `kmod-nft-offload`（在剔除列表里但会被依赖拉回，仍占 3 个小包；配置未启用 flow offloading）
 
-只额外加 `kmod-tun ip-full`。开机常驻服务：`procd`、`ubusd`、`netifd`、`udhcpc`/`odhcp6c`（WAN 租约）、`firewall4(nftables)`、`dnsmasq`、`dropbear`、`wpad`（hostapd，2.4G+5G AP）、`mtun`（+3s 一次的 netup 看门狗）、`mtun web`（内嵌控制台，约 8 MB RSS）、`sysntpd`；没有 LuCI/uhttpd、RA、PPP。
+只额外加 `kmod-tun ip-full`。开机常驻服务：`procd`、`ubusd`、`netifd`、`udhcpc`/`odhcp6c`（WAN 租约）、`firewall4(nftables)`、`dnsmasq`、`dropbear`、`wpad`（hostapd，2.4G+5G AP）、`mtun`（+10s 一次的 netup 看门狗）、`mtun web`（内嵌控制台，约 8 MB RSS）、`sysntpd`；没有 LuCI/uhttpd、RA、PPP。
 
 要点：
 
@@ -251,8 +256,8 @@ ssh root@192.168.77.1 '
 
 | 页面 | 能做什么 |
 |---|---|
-| 概览 | 隧道状态主卡（运行状态、PID/RSS、策略路由、下载/上传实时速率与最近 2 分钟速率曲线）、**CPU 使用率**（两次 `/proc/stat` 采样的差值）、内存/存储占用条、运行时间、在线客户端数、WAN/wan6 与隧道详情、最后一条 `mtun:` 日志、重启隧道等快捷操作；每 5 秒自动刷新 |
-| 隧道 | 编辑 `/etc/mtun.conf`（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口），保存后自动 `/etc/init.d/mtun restart`；生成新 PSK；停止/重启隧道；重新应用策略路由；运行诊断（解析服务器地址、查路由、经 `api.ipify.org` 等探测出口 IP，并标出是否走了策略路由） |
+| 概览 | 隧道状态主卡（运行状态、PID/RSS、策略路由、下载/上传实时速率与最近 2 分钟速率曲线）、**CPU 使用率**（两次 `/proc/stat` 采样的差值，附用户/系统/软中断分项与隧道进程 CPU）、内存/存储占用点阵、运行时间、在线客户端数、WAN/wan6 与隧道详情、最后一条 `mtun:` 日志、重启隧道等快捷操作；每 5 秒自动刷新 |
+| 隧道 | 编辑 `/etc/mtun.conf`（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口），保存后自动 `/etc/init.d/mtun restart`；生成新 PSK；停止/重启隧道；重新应用策略路由；运行诊断（解析服务器地址、查路由、经 `api.ipify.org` 等探测出口 IP，并标出是否走了策略路由）；**隧道进程统计**（进程 CPU、收发数据包、发送失败/保活、重放/过旧、认证失败、无会话丢弃、TUN 写入失败、握手成功/超时）与**接口与内核统计**（TUN 收发包/丢包/错误、UDP 收发与缓冲错误、softnet 丢包） |
 | 网络 | 修改主机名、LAN IP/掩码、DHCP 起始/数量、上游 DNS（写 UCI 后 `reload_config`，LAN 变更前二次确认，变更后可用新地址访问）；查看 WAN/wan6 详情；重连 WAN；配置 Wi-Fi（2.4G / 5G 各自的启用开关、SSID、密码、**信道、频宽、发射功率（自动/1–20 dBm 滑块）**；后端校验合法取值后写 UCI 并 `wifi reload`，极简无无线固件下自动隐藏并给出提示） |
 | 客户端 | 合并 `/tmp/dhcp.leases` 与 `/proc/net/arp`，列出主机名、IP、MAC、在线状态、租约到期时间 |
 | 日志 | `logread` 实时查看（20–500 行可选、自动刷新、关键字过滤并高亮命中） |
@@ -267,6 +272,8 @@ ssh root@192.168.77.1 '
 - **界面**：深色运维控制台风格，固定侧栏 + 主内容区。间距统一收敛到 4/8/12/16/24/32 的刻度，卡片用 1px 边框和统一圆角，不靠投影和发光分层。状态先行：主卡把 **下载速率** 作为唯一主数字（大号等宽字体）突出显示，上传速率与累计流量降为次级信息，右侧配 2 分钟实时速率曲线；统计卡展示 CPU/内存/存储/运行时间/在线客户端，占用率用 16 格点阵表示（不用进度条）；侧栏分「监控 / 管理」两组，组标题、子项缩进与选中态（底色 + 左侧指示条）层级分明；客户端表的在线/离线用胶囊标签、租约到期统一为 `YYYY-MM-DD HH:mm` 右对齐等宽数字。状态色只用于表达正常/警告/错误。右上角可切换 **浅色 / 深色主题**（`localStorage` 记住选择，首次跟随系统 `prefers-color-scheme`，由 `/theme.js` 在首屏绘制前写入 `data-theme` 避免闪烁）。**布局自适应**：宽屏统计卡五列并排、双栏卡片各占一半；≤1220px 统计卡三列，≤1180px 双栏折叠为单栏，≤1020px 统计卡两列、主卡上下堆叠，≤860px 侧栏变为抽屉、顶栏压缩，≤560px 统计卡单列、表单单列。全部为纯 CSS 与内联 SVG，无外部字体/图片/JS 依赖，也不增加固件包。
 - **前端零依赖、无内联脚本**：`webui/index.html + app.css + theme.js + app.js + favicon.svg` 用原生 JS 和 DOM API 构建（不用 `innerHTML` 拼用户数据），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
 - **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到 **4.00 MB**（相比纯隧道版只多约 1.2 MB），启动后常驻 RSS 约 8 MB。
+- **控制台不给隧道添乱**：`/api/status` 的 `uci` / `ubus` / `ip` / `logread` 输出按 argv 做 TTL 缓存（配置类 5 分钟，动态路由/接口/日志 15 秒；保存配置或执行操作后立即清空），直接读 `procfs/sysfs` 的小文件（CPU/内存/接口计数等）仍每次现读。真机实测：概览页 5 秒轮询时，单次状态请求 CPU 从约 **500 ms** 降到约 **200 ms**（`mtun web` 进程单核占用约 10% → 4.4%）；netup 看门狗由 3 秒改为 10 秒一次。
+- **UDP 缓冲**：设备 `/etc/sysctl.conf`（固件已内置）与 VPS 端 `/etc/sysctl.d/90-mtun.conf`（`install.sh` 写入）把 `net.core.rmem_max`/`wmem_max` 提升到 1 MB / 4 MB。设备默认仅 180 KB，`mtun` 申请的 1 MB 缓冲会被内核截断；实测约 5 Mbps 下载时 `Udp6RcvbufErrors` 每 15 秒增长 **373–1044**（约 4–10% 入包被丢），提升后同负载下为 **0**。
 - **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET|POST /api/wireless`（读取 2.4G/5G 频段并保存 SSID/密码/启停/信道/频宽/发射功率，校验后 `uci commit wireless` + `/sbin/wifi reload`）、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。
 - **单二进制内嵌**：`webui/` 改完重新 `go build` 即生效（`go test ./...` 覆盖配置校验、登录/CSRF/锁定、改密、网络保存、无线读取/保存与校验、客户端/日志、静态资源头、mini HTTP/JSON/DNS 等）。
 - **未配置隧道时**：页面正常可用，顶部状态显示「隧道 未配置」，隧道页提示填写 SERVER 与 KEY（占位符不会被当成有效配置）。
@@ -285,7 +292,8 @@ curl -fsSL https://raw.githubusercontent.com/Antillea/JI2/main/deploy/vps/instal
 - KEY：未指定时，已有 `/etc/mtun/server.env` 则沿用；全新安装自动 `mtun genkey` 并在结尾打印，照抄到路由器 `/etc/mtun.conf` 即可。也可显式指定：`| KEY='<base64>' sh`。
 - 锁定版本：`| VERSION=v1.0.0 sh`（默认 `latest`，即最新正式版）。
 - 重复执行即升级：保留 `server.env` 里已有的 `KEY/LISTEN/TUN/ADDR/MTU`，旧二进制备份为 `/usr/local/bin/mtun.bak`。
-- 安装 `/usr/local/bin/mtun`、`/usr/local/sbin/mtun-vps-netup.sh`、`/etc/systemd/system/mtun.service`、`/etc/mtun/server.env`（0600），`daemon-reload` → `enable` → `restart` 并确认服务处于 active；失败时打印状态与最近日志。
+- 安装 `/usr/local/bin/mtun`、`/usr/local/sbin/mtun-vps-netup.sh`、`/etc/systemd/system/mtun.service`、`/etc/mtun/server.env`（0600）、`/etc/sysctl.d/90-mtun.conf`（`net.core.rmem_max/wmem_max=4194304`，让服务端 4 MB UDP 缓冲生效），`daemon-reload` → `enable` → `restart` 并确认服务处于 active；失败时打印状态与最近日志。
+- amd64 / arm64 上 `mtun` 自动使用 `x/crypto/chacha20poly1305` 的原生汇编实现（路由器 mipsle 仍用手写汇编的 `internal/soft`），两端线格式一致，握手与现有客户端完全兼容。
 - 已启用的 `ufw` / `firewalld` 会自动放行 UDP 端口（不会主动启用防火墙，`OPEN_FW=0` 可关闭该行为）。
 - 结束后打印可直接填进路由器 `/etc/mtun.conf` 的 `SERVER='[IPv6]:8443'` 与 `SERVER='IPv4:8443'` 两种写法。
 
@@ -310,6 +318,8 @@ ADDR=10.8.0.2/24
 MTU=1360
 EOF
   chmod 600 /etc/mtun/server.env
+  printf 'net.core.rmem_max=4194304\nnet.core.wmem_max=4194304\n' > /etc/sysctl.d/90-mtun.conf
+  sysctl -q --system 2>/dev/null || sysctl -q -p /etc/sysctl.d/90-mtun.conf || true
   systemctl daemon-reload
   systemctl enable --now mtun
   systemctl status mtun --no-pager
@@ -362,10 +372,14 @@ tcpdump -ni <wan-if> tcp             # 除隧道 UDP 外不应有客户端流量
 > 多块循环均为手写 MIPS32 汇编（Poly1305 用 `MADD` 乘加），合计性能见上面两行。
 
 > 密码学上限由单核 CPU 决定；加上 TUN/UDP 系统调用与调度后，实际端到端吞吐受
-> Wi-Fi 转发与内核每包开销限制（真机满载实测：路由器 `mtun client` 约 70% 单核，
-> 其中系统调用/内核转发 ~70%、用户态加密与运行时 ~25%）。500MHz 级 MIPS 软加密的
-> 上限大致就在这一档；多轮优化后密码学吞吐较最初提升 ~2.4×，整机同流量下 `mtun`
-> CPU 累计下降约 10–15%，饱和吞吐提升约 5–15%（Wi-Fi 与主机背景流量会造成 ±10% 波动）。
+> Wi-Fi 转发与内核每包开销限制（真机满载实测：路由器 `mtun client` 约 68% 单核，
+> 其中用户态约 23–26%、内核约 44%；进程内分布为系统调用/内核转发约 70%、用户态加密
+> 与运行时约 25%）。500MHz 级 MIPS 软加密的上限大致就在这一档；多轮优化后密码学吞吐
+> 较最初提升 ~2.4×，整机同流量下 `mtun` CPU 累计下降约 10–15%，饱和吞吐提升约
+> 5–15%（Wi-Fi 与主机背景流量会造成 ±10% 波动）。空闲时整机约 8% busy、`mtun`
+> 约 2% 单核。新增统计显示：750 KB/s 限速下载（设备侧 ~7.5 Mbps）时
+> `rx/tx_errors`、`rx_replay`、`rx_auth_fail`、`tun_write_err` 均为 0，
+> 内核 UDP 与 softnet 丢包为 0。
 
 复现方法见 `cmd/cryptobench`（对照基准）与 `mtun_test.go` 里的 `BenchmarkSealOpen`。
 
@@ -375,12 +389,12 @@ tcpdump -ni <wan-if> tcp             # 除隧道 UDP 外不应有客户端流量
 |---|---|
 | 吞吐预期 | 密码学实测上限 ≈ 49 Mbps 双向对称 / 98 Mbps 单向；端到端实际受 Wi-Fi 转发与内核每包开销限制（约 70% 单核对应 6–8 Mbps 设备吞吐） |
 | 下一步优化 1 | TUN `IFF_VNET_HDR` + GSO/TSO 大包合并，把每包 syscall 降一个数量级（需内核支持；外网 MTU 与分片风险较高） |
-| 下一步优化 2 | `recvmmsg/sendmmsg` 批量收发 UDP（已完成 MIPS32 汇编 ChaCha20、融合 XOR、Poly1305 MADD 乘加、对齐快路径与客户端 per-packet deadline 削减） |
+| 下一步优化 2 | `recvmmsg/sendmmsg` 批量收发 UDP（已完成：MIPS 汇编 ChaCha20、融合 XOR、Poly1305 MADD、对齐快路径、per-packet deadline 削减、环形重放窗口、进程/内核丢包与 CPU 分项指标、Web 轮询 TTL 缓存、VPS 侧 x/crypto；下一步先看指标里 UDP 系统调用与丢包占比再决定是否批量收发） |
 | 传输 | 仅 UDP；若 ISP 对 UDP 限速/丢包，换端口（443/53）或走 IPv6 通常改善 |
 | 双栈 | 隧道内只承载 IPv4（LAN 也只发 IPv4，方案 A）；VPS 出口访问 v4/v6 目标均可 |
 | 多客户端 | 当前服务端单会话（一个路由器）；多台设备请每台一对 KEY/端口 |
 | 平台 | 仅 Linux（路由器和 VPS）；Windows 下仅可 `genkey` 与跑单测 |
-| 内核缓冲 | 路由器可加 `sysctl -w net.core.rmem_max=1048576 net.core.wmem_max=1048576` 让 1MB socket buffer 生效 |
+| 内核缓冲 | 路由器 `/etc/sysctl.conf` 与 VPS `/etc/sysctl.d/90-mtun.conf` 已把 `rmem_max`/`wmem_max` 放大（1 MB / 4 MB），否则 `mtun` 设置的 1 MB / 4 MB socket 缓冲会被内核截断并出现 `Udp6RcvbufErrors` |
 | 防火墙共存 | 路由器上不要开 software flow offloading（会绕过策略路由/MSS） |
 | 安全 | 静态 PSK、无前向保密；握手不校验时间戳（故意，避免路由器时钟未同步时死锁） |
 
@@ -389,12 +403,16 @@ tcpdump -ni <wan-if> tcp             # 除隧道 UDP 外不应有客户端流量
 ```
 mtun/
 ├── main.go                 CLI / 角色分发
-├── crypto.go               握手、密钥派生（调用 internal/soft）
-├── session.go              会话状态、抗重放窗口
+├── crypto.go               握手、密钥派生（newAEAD 按平台选择实现）
+├── crypto_soft.go          mips/mipsle：internal/soft（手写汇编）
+├── crypto_std.go           非 MIPS：x/crypto/chacha20poly1305（线格式一致）
+├── session.go              会话状态、环形抗重放窗口
 ├── tunnel.go               txLoop / clientRx / serverRx
+├── metrics.go              进程内计数器与 /tmp/mtun.stats 快照
 ├── platform_linux.go       TUN 创建与 ioctl 配置、SO_MARK、UDP dial
 ├── platform_other.go       非 Linux 桩（仅用于本机 go test / genkey）
 ├── web.go                  Web 控制台后端：登录/会话、配置、状态、探测、网络/客户端/日志/系统接口
+├── webcache.go             控制台命令输出的 TTL 缓存（配置 5 分钟 / 动态 15 秒）
 ├── wifi.go                 Web 控制台无线接口：读取 UCI 频段/SSID/密码、保存并 wifi reload
 ├── httpsrv.go              极简 HTTP/1.1 服务端（替代 net/http，省 1 MB+）
 ├── jsonmini.go             极简 JSON 编解码（替代 encoding/json）
@@ -405,6 +423,7 @@ mtun/
 ├── docs/screenshots/       README 界面截图（示例数据）
 ├── mtun_test.go            协议与窗口单测
 ├── web_test.go             控制台接口端到端单测（假系统注入）
+├── webcache_test.go        缓存 TTL/失效与统计快照解析单测
 ├── mini_test.go            mini HTTP/JSON/DNS 协议单测
 ├── internal/soft/          32 位友好的纯 Go ChaCha20-Poly1305（RFC 8439）
 ├── cmd/cryptobench/        算法吞吐对照基准（非固件组成部分）

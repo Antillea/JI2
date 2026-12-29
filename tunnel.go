@@ -36,16 +36,19 @@ func sealData(s *session, dstPrefix, payload []byte) []byte {
 // openData authenticates and decrypts a data packet, updating the replay window.
 func openData(s *session, pkt []byte) ([]byte, bool) {
 	if len(pkt) < headerSize+tagSize || pkt[0] != msgData {
+		stats.rxBad.Add(1)
 		return nil, false
 	}
 	ctr := binary.BigEndian.Uint64(pkt[4:headerSize])
 	if !s.rxWin.Check(ctr) {
+		stats.rxReplay.Add(1)
 		return nil, false
 	}
 	var nonce [12]byte
 	binary.BigEndian.PutUint64(nonce[4:], ctr)
 	pt, err := s.rx.Open(pkt[headerSize:headerSize], nonce[:], pkt[headerSize:], nil)
 	if err != nil {
+		stats.rxAuthFail.Add(1)
 		return nil, false
 	}
 	s.rxWin.Commit(ctr)
@@ -75,7 +78,10 @@ func txLoop(st *atomic.Pointer[session], tunFd, mtu int, keepalive time.Duration
 				}
 				var kb [headerSize + tagSize]byte
 				out := sealData(s, kb[:headerSize], nil)
-				_ = send(out, s)
+				stats.keepaliveTx.Add(1)
+				if err := send(out, s); err != nil {
+					stats.txErrors.Add(1)
+				}
 			}
 		}()
 	}
@@ -95,7 +101,10 @@ func txLoop(st *atomic.Pointer[session], tunFd, mtu int, keepalive time.Duration
 			continue
 		}
 		out := sealData(s, buf[:headerSize], buf[headerSize:headerSize+n])
-		_ = send(out, s)
+		stats.txPackets.Add(1)
+		if err := send(out, s); err != nil {
+			stats.txErrors.Add(1)
+		}
 	}
 }
 
@@ -160,6 +169,7 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 					pktsSinceClock = 0
 					pending = false
 					tries = 0
+					stats.handshakeOK.Add(1)
 					rearm(now)
 					log.Printf("mtun: session established with server %s", conn.RemoteAddr())
 				}
@@ -168,9 +178,14 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 					if pt, ok := openData(s, rxBuf[:n]); ok {
 						got = true
 						if len(pt) > 0 {
-							tunWrite(tunFd, pt)
+							stats.rxPackets.Add(1)
+							if err := tunWrite(tunFd, pt); err != nil {
+								stats.tunWriteErr.Add(1)
+							}
 						}
 					}
+				} else {
+					stats.rxNoSession.Add(1)
 				}
 			}
 			if got {
@@ -209,6 +224,7 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 			st.Store(nil)
 			pending = false
 			sendHello(now, true)
+			stats.handshakeFail.Add(1)
 			log.Printf("mtun: session timed out, re-handshaking")
 		}
 		rearm(now)
@@ -246,21 +262,29 @@ func serverRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 			}
 			s.peer = src
 			st.Store(s)
+			stats.handshakeOK.Add(1)
 			_, _ = conn.WriteToUDPAddrPort(buildReply(psk, cr, sr[:]), src)
 			log.Printf("mtun: session established with client %s", src)
 		case msgData:
 			s := st.Load()
 			if s == nil || s.peer != src {
+				stats.rxNoSession.Add(1)
 				continue
 			}
 			if pt, ok := openData(s, buf[:n]); ok {
 				if len(pt) == 0 {
 					var kb [headerSize + tagSize]byte
 					out := sealData(s, kb[:headerSize], nil)
-					_, _ = conn.WriteToUDPAddrPort(out, s.peer)
+					stats.keepaliveTx.Add(1)
+					if _, err := conn.WriteToUDPAddrPort(out, s.peer); err != nil {
+						stats.txErrors.Add(1)
+					}
 					continue
 				}
-				tunWrite(tunFd, pt)
+				stats.rxPackets.Add(1)
+				if err := tunWrite(tunFd, pt); err != nil {
+					stats.tunWriteErr.Add(1)
+				}
 			}
 		}
 	}

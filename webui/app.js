@@ -4,6 +4,15 @@
 
   const $ = (id) => document.getElementById(id);
   const PAGES = { overview: '概览', tunnel: '隧道', network: '网络', clients: '客户端', logs: '日志', system: '系统' };
+  const PAGES_SUB = {
+    overview: '实时状态与网络概览',
+    tunnel: '服务器地址、密钥与策略路由',
+    network: 'LAN、WAN、DNS 与无线网络',
+    clients: '局域网在线设备与 DHCP 租约',
+    logs: '路由器系统与隧道运行日志',
+    system: '管理员密码与设备维护',
+  };
+  const SPARK_SAMPLES = 24;
 
   const state = {
     csrf: '',
@@ -13,6 +22,7 @@
     netData: null,
     wifi: null,
     rates: null,
+    hist: [],
     rateRx: 0,
     rateTx: 0,
     pollTimer: 0,
@@ -281,6 +291,7 @@
     });
     document.querySelectorAll('.page').forEach((sec) => { sec.hidden = sec.id !== 'page-' + page; });
     $('pageTitle').textContent = PAGES[page];
+    $('pageSub').textContent = PAGES_SUB[page] || '';
     document.body.classList.remove('nav-open');
     if (!replaceHash) history.replaceState(null, '', '#/' + page);
     stopLogTimer();
@@ -321,6 +332,29 @@
     }
   }
 
+  function updateSpark() {
+    const hist = state.hist;
+    if (!hist.length) return;
+    const W = 260;
+    const H = 62;
+    const padTop = 5;
+    const slotW = W / (SPARK_SAMPLES - 1);
+    let max = 1024;
+    for (const p of hist) max = Math.max(max, p.rx || 0, p.tx || 0);
+    const pow = Math.pow(10, Math.floor(Math.log10(max)));
+    const ratio = max / pow;
+    max = (ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10) * pow;
+    const offset = SPARK_SAMPLES - hist.length;
+    const pts = (key) => hist.map((p, i) => {
+      const x = (offset + i) * slotW;
+      const v = Math.min(Math.max(p[key] || 0, 0), max);
+      const y = H - (v / max) * (H - padTop);
+      return x.toFixed(1) + ',' + y.toFixed(1);
+    }).join(' ');
+    $('ovSparkRx').setAttribute('points', pts('rx'));
+    $('ovSparkTx').setAttribute('points', pts('tx'));
+  }
+
   function renderOverview() {
     const s = state.status;
     if (!s) return;
@@ -330,24 +364,63 @@
 
     renderTunnelPill(tun);
     $('sideModel').textContent = sys.model || '—';
-    $('sideRelease').textContent = sys.release || '—';
+    const rel = sys.release || '—';
+    $('sideRelease').textContent = rel;
+    $('sideRelease').title = rel;
+
+    // CPU + resource cards
+    const cpu = Math.max(0, Math.min(100, Number(sys.cpu_pct) || 0));
+    $('ovCpu').textContent = cpu.toFixed(1) + '%';
+    setBar($('ovCpuBar'), cpu);
+    const cores = Number(sys.cpu_cores) || 1;
+    $('ovCpuSub').textContent = '负载 ' + Number(sys.load1 || 0).toFixed(2) + ' · ' + cores + ' 核';
 
     $('ovUptime').textContent = fmtUptime(sys.uptime_sec);
-    $('ovTime').textContent = '设备时间 ' + (sys.time || '—');
+    const tm = String(sys.time || '');
+    $('ovTime').textContent = '设备时间 ' + (tm.length >= 16 ? tm.slice(5, 16) : (tm || '—'));
 
     const memPct = pct(sys.mem_used_kb, sys.mem_total_kb);
     $('ovMem').textContent = memPct.toFixed(1) + '%';
-    $('ovMemSub').textContent = '已用 ' + fmtKB(sys.mem_used_kb) + ' / 共 ' + fmtKB(sys.mem_total_kb);
+    $('ovMemSub').textContent = '已用 ' + fmtKB(sys.mem_used_kb) + ' / ' + fmtKB(sys.mem_total_kb);
     setBar($('ovMemBar'), memPct);
 
     const flPct = pct(sys.flash_used_kb, sys.flash_total_kb);
     $('ovFlash').textContent = flPct.toFixed(1) + '%';
-    $('ovFlashSub').textContent = '已用 ' + fmtKB(sys.flash_used_kb) + ' · 可用 ' + fmtKB(sys.flash_avail_kb);
+    $('ovFlashSub').textContent = '已用 ' + fmtKB(sys.flash_used_kb) + ' · 余 ' + fmtKB(sys.flash_avail_kb);
     setBar($('ovFlashBar'), flPct);
 
     const online = state.clients.filter((c) => c.online).length;
     $('ovClients').textContent = online + ' 在线';
     $('ovClientsSub').textContent = '租约 / ARP 记录 ' + state.clients.length + ' 条';
+
+    // hero status
+    const orb = $('ovOrb');
+    orb.classList.remove('ok', 'warn', 'err');
+    const title = $('ovTunTitle');
+    const sub = $('ovTunSub');
+    const tunState = $('ovTunState');
+    tunState.textContent = '';
+    if (!tun.configured) {
+      orb.classList.add('warn');
+      title.textContent = '未配置隧道';
+      sub.textContent = '请到「隧道」页填写服务器地址与预共享密钥';
+      tunState.append(warnTag('未配置'));
+      tunState.append(h('span', { class: 'pill' }, '出口未启用'));
+    } else if (tun.running) {
+      orb.classList.add('ok');
+      title.textContent = '隧道运行中';
+      sub.textContent = (tun.server || '—') + ' · ' + (tun.tun || 'mtun0') + (tun.iface_up ? ' 已启用' : '');
+      tunState.append(okTag('运行中'));
+      if (tun.pid) tunState.append(h('span', { class: 'pill' }, 'PID ' + tun.pid + ' · ' + fmtKB(tun.rss_kb)));
+      if (tun.iface_up) tunState.append(h('span', { class: 'pill' }, tun.tun + ' 已启用'));
+      if (tun.policy_ok) tunState.append(okTag('策略路由已生效'));
+    } else {
+      orb.classList.add('err');
+      title.textContent = '隧道已停止';
+      sub.textContent = '流量按 fail-closed 丢弃，请查看下方日志定位原因';
+      tunState.append(h('span', { class: 'pill err' }, h('i', { class: 'dot' }), '已停止'));
+      tunState.append(h('span', { class: 'pill' }, '查看日志定位原因'));
+    }
 
     const wan = net.wan || {};
     const wan6 = net.wan6 || {};
@@ -379,19 +452,17 @@
     }
     state.rates = { t: now, rx: Number(tun.rx_bytes) || 0, tx: Number(tun.tx_bytes) || 0 };
 
-    const tunState = $('ovTunState');
-    tunState.textContent = '';
-    if (!tun.configured) {
-      tunState.append(warnTag('未配置'));
-      tunState.append(h('span', { class: 'pill' }, '请到「隧道」页填写 SERVER 与 KEY'));
-    } else if (tun.running) {
-      tunState.append(okTag('运行中'));
-      if (tun.pid) tunState.append(h('span', { class: 'pill' }, 'PID ' + tun.pid + ' · ' + fmtKB(tun.rss_kb)));
-      if (tun.iface_up) tunState.append(h('span', { class: 'pill' }, tun.tun + ' 已启用'));
-    } else {
-      tunState.append(h('span', { class: 'pill err' }, h('i', { class: 'dot' }), '已停止'));
-      tunState.append(h('span', { class: 'pill' }, '查看下方日志定位原因'));
+    if (!state.hist.length) {
+      state.hist = Array.from({ length: SPARK_SAMPLES - 1 }, () => ({ rx: 0, tx: 0 }));
     }
+    state.hist.push({ rx: state.rateRx, tx: state.rateTx });
+    if (state.hist.length > SPARK_SAMPLES) state.hist.shift();
+    updateSpark();
+
+    $('ovRateRx').textContent = fmtRate(state.rateRx);
+    $('ovRateTx').textContent = fmtRate(state.rateTx);
+    $('ovRxTotal').textContent = '累计 ↓ ' + fmtBytes(tun.rx_bytes);
+    $('ovTxTotal').textContent = '累计 ↑ ' + fmtBytes(tun.tx_bytes);
 
     const policyNode = tun.policy_ok
       ? okTag('已生效')
@@ -514,6 +585,42 @@
     return band || '无线';
   }
 
+  const WIFI_CHANNELS = {
+    '2g': ['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'],
+    '5g': ['auto', '36', '40', '44', '48', '52', '56', '60', '64', '149', '153', '157', '161', '165'],
+  };
+  const WIFI_HTMODES = {
+    '2g': [['HT20', '20 MHz'], ['HT40', '40 MHz']],
+    '5g': [['HT20', '20 MHz'], ['HT40', '40 MHz'], ['VHT80', '80 MHz']],
+  };
+  const DFS_5G = new Set(['52', '56', '60', '64']);
+
+  function channelOptions(band, current) {
+    let list = WIFI_CHANNELS[band] || ['auto'];
+    if (current && !list.includes(current)) list = [current].concat(list);
+    return list.map((v) => {
+      if (v === 'auto') return [v, '自动'];
+      return [v, v + (DFS_5G.has(v) ? ' (DFS)' : '')];
+    });
+  }
+
+  function htmodeOptions(band, current) {
+    const list = (WIFI_HTMODES[band] || [['HT20', '20 MHz']]).slice();
+    if (current && !list.some(([v]) => v === current)) list.unshift([current, current]);
+    return list;
+  }
+
+  function selectField(options, value) {
+    const sel = h('select', { class: 'select' });
+    for (const [v, label] of options) {
+      const opt = h('option', { value: v, text: label });
+      if (v === value) opt.selected = true;
+      sel.append(opt);
+    }
+    if (!value) sel.value = options[0][0];
+    return sel;
+  }
+
   function renderWifi(data) {
     const list = $('wifiList');
     list.textContent = '';
@@ -523,20 +630,28 @@
     $('wifiActions').hidden = !supported;
     $('wifiHint').textContent = supported ? radios.length + ' 个频段' : '';
     for (const r of radios) {
-      const en = h('input', { type: 'checkbox' });
+      const en = h('input', { type: 'checkbox', class: 'switch', 'aria-label': bandLabel(r.band) + ' 启用' });
       en.checked = !!r.enabled;
       const ssid = h('input', { type: 'text', maxlength: '32', spellcheck: 'false', autocomplete: 'off' });
       ssid.value = r.ssid || '';
       const key = h('input', { type: 'text', maxlength: '63', spellcheck: 'false', autocomplete: 'off' });
       key.value = r.key || '';
+      const channel = selectField(channelOptions(r.band, r.channel || 'auto'), r.channel || 'auto');
+      const htmode = selectField(htmodeOptions(r.band, r.htmode || ''), r.htmode || '');
+      const power = h('input', { type: 'number', min: '1', max: '30', step: '1', inputmode: 'numeric', placeholder: '自动', autocomplete: 'off' });
+      power.value = r.txpower || '';
       const item = h('div', { class: 'wifi-radio', 'data-device': r.device },
         h('div', { class: 'wifi-radio-head' },
-          h('strong', { text: bandLabel(r.band) }),
+          h('span', { class: 'band-chip', text: bandLabel(r.band) }),
           h('label', { class: 'check' }, en, ' 启用')),
         h('div', { class: 'form-grid' },
           h('label', { class: 'field' }, h('span', { text: '网络名称（SSID）' }), ssid),
-          h('label', { class: 'field' }, h('span', { text: '密码' }), key)));
-      item._el = { en, ssid, key };
+          h('label', { class: 'field' }, h('span', { text: '密码' }), key)),
+        h('div', { class: 'form-grid cols-3 wifi-radio-adv' },
+          h('label', { class: 'field' }, h('span', { text: '信道' }), channel),
+          h('label', { class: 'field' }, h('span', { text: '频宽' }), htmode),
+          h('label', { class: 'field' }, h('span', { text: '发射功率（dBm）' }), power)));
+      item._el = { en, ssid, key, channel, htmode, power };
       list.append(item);
     }
   }
@@ -632,6 +747,7 @@
       ['内核', mono(s.kernel || '—')],
       ['架构', mono(s.arch || '—')],
       ['主机名', mono(s.hostname || '—')],
+      ['CPU', (Number(s.cpu_pct) || 0).toFixed(1) + '% · ' + (Number(s.cpu_cores) || 1) + ' 核'],
       ['负载', Number(s.load1 || 0).toFixed(2) + ' / ' + Number(s.load5 || 0).toFixed(2) + ' / ' + Number(s.load15 || 0).toFixed(2)],
       ['内存', fmtKB(s.mem_used_kb) + ' / ' + fmtKB(s.mem_total_kb)],
       ['存储', fmtKB(s.flash_used_kb) + ' / ' + fmtKB(s.flash_total_kb)],
@@ -715,6 +831,7 @@
       try { await api('/api/logout', { method: 'POST', body: {} }); } catch (e) { /* ignore */ }
       state.csrf = '';
       state.rates = null;
+      state.hist = [];
       showLogin();
     });
 
@@ -868,12 +985,19 @@
           enabled: item._el.en.checked,
           ssid: item._el.ssid.value.trim(),
           key: item._el.key.value,
+          channel: item._el.channel.value,
+          htmode: item._el.htmode.value,
+          txpower: item._el.power.value.trim() || 'auto',
         });
       }
       if (!radios.length) { toast('当前固件不支持无线', 'warn'); return; }
       for (const r of radios) {
         if (!r.ssid) { toast('SSID 不能为空', 'warn'); return; }
         if (!r.key || r.key.length < 8 || r.key.length > 63) { toast('Wi-Fi 密码需为 8–63 位', 'warn'); return; }
+        if (r.txpower !== 'auto' && !(/^\d+$/.test(r.txpower) && Number(r.txpower) >= 1 && Number(r.txpower) <= 30)) {
+          toast('发射功率需为 1–30 的整数，留空表示自动', 'warn');
+          return;
+        }
       }
       const ok = await confirmDialog({
         title: '应用无线配置',

@@ -62,6 +62,10 @@ type webApp struct {
 
 	reloadDelay time.Duration
 	opMu        sync.Mutex
+
+	cpuMu   sync.Mutex
+	cpuPrev cpuSample
+	cpuHave bool
 }
 
 func newWebApp() *webApp {
@@ -159,6 +163,68 @@ func readMeminfo() map[string]uint64 {
 		out[strings.TrimSuffix(f[0], ":")] = v
 	}
 	return out
+}
+
+type cpuSample struct {
+	total uint64
+	idle  uint64
+}
+
+// readCPUSample parses the aggregate "cpu" line of /proc/stat.
+func readCPUSample() (cpuSample, bool) {
+	raw := readTextFile("/proc/stat")
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 || f[0] != "cpu" {
+			continue
+		}
+		var total uint64
+		for _, v := range f[1:] {
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return cpuSample{}, false
+			}
+			total += n
+		}
+		idle, _ := strconv.ParseUint(f[4], 10, 64)
+		if len(f) > 5 {
+			if iow, err := strconv.ParseUint(f[5], 10, 64); err == nil {
+				idle += iow
+			}
+		}
+		return cpuSample{total: total, idle: idle}, total > 0
+	}
+	return cpuSample{}, false
+}
+
+// cpuPercent returns CPU utilisation since the previous sample. The first call
+// reports the average since boot. It returns 0 when /proc/stat is unavailable.
+func (a *webApp) cpuPercent() float64 {
+	cur, ok := readCPUSample()
+	if !ok {
+		return 0
+	}
+	a.cpuMu.Lock()
+	defer a.cpuMu.Unlock()
+	var p float64
+	if a.cpuHave && cur.total > a.cpuPrev.total {
+		dt := cur.total - a.cpuPrev.total
+		di := cur.idle - a.cpuPrev.idle
+		if dt > 0 && di <= dt {
+			p = 100 * float64(dt-di) / float64(dt)
+		}
+	} else if cur.total > 0 && cur.idle <= cur.total {
+		p = 100 * float64(cur.total-cur.idle) / float64(cur.total)
+	}
+	a.cpuPrev = cur
+	a.cpuHave = true
+	if p < 0 {
+		p = 0
+	}
+	if p > 100 {
+		p = 100
+	}
+	return p
 }
 
 func firstLine(s string) string {
@@ -711,6 +777,8 @@ type webSysStatus struct {
 	Arch         string  `json:"arch"`
 	UptimeSec    uint64  `json:"uptime_sec"`
 	Time         string  `json:"time"`
+	CPUPct       float64 `json:"cpu_pct"`
+	CPUCores     int     `json:"cpu_cores"`
 	Load1        float64 `json:"load1"`
 	Load5        float64 `json:"load5"`
 	Load15       float64 `json:"load15"`
@@ -836,6 +904,8 @@ func (a *webApp) readSysStatus() webSysStatus {
 	}
 	s.FlashTotalKB, s.FlashUsedKB, s.FlashAvailKB = fs.TotalKB, fs.UsedKB, fs.AvailKB
 
+	s.CPUPct = a.cpuPercent()
+	s.CPUCores = runtime.NumCPU()
 	s.Time = a.now().Format("2006-01-02 15:04:05")
 	return s
 }
@@ -937,6 +1007,9 @@ func (a *webApp) lastTunnelLog(ctx context.Context) string {
 	lines := strings.Split(out, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		l := strings.TrimSpace(lines[i])
+		if strings.Contains(l, "web console listening") {
+			continue
+		}
 		if strings.Contains(l, "mtun:") || strings.Contains(l, "mtun[") {
 			return l
 		}

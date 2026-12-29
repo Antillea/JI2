@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -80,3 +81,30 @@ jobs:
         with:
           name: firmware-hiwifi-hc5761-25.12.7
           path: dist/firmware-25.12.7/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test-and-bins, firmware]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-hiwifi-hc5761-25.12.7
+          path: release/firmware
+      - uses: actions/download-artifact@v4
+        with:
+          name: mtun-binaries
+          path: release/bins
+      - name: Checksums and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          find . -maxdepth 2 -type f | sort | xargs sha256sum > sha256sums.txt
+          cat sha256sums.txt
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "mtun ${GITHUB_REF_NAME}" \
+            --notes "HC5761 极简 OpenWrt 25.12.7 固件（含 mtun 隧道与内嵌 Web 控制台）与 Linux 二进制。刷机前请阅读仓库 README。校验值见 sha256sums.txt。" \
+            firmware/* bins/* sha256sums.txt

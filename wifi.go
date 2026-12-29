@@ -12,6 +12,8 @@ type wifiRadio struct {
 	Device     string `json:"device"`
 	Band       string `json:"band"`
 	Channel    string `json:"channel"`
+	Htmode     string `json:"htmode"`
+	Txpower    string `json:"txpower"`
 	SSID       string `json:"ssid"`
 	Key        string `json:"key"`
 	Encryption string `json:"encryption"`
@@ -47,6 +49,8 @@ func (a *webApp) readWifi(ctx context.Context) []wifiRadio {
 			Device:     dev,
 			Band:       band,
 			Channel:    a.uciGet(ctx, "wireless."+dev+".channel"),
+			Htmode:     a.uciGet(ctx, "wireless."+dev+".htmode"),
+			Txpower:    a.uciGet(ctx, "wireless."+dev+".txpower"),
 			Encryption: "none",
 		}
 		if ref := a.wifiIfaceRef(ctx, dev); ref != "" {
@@ -88,6 +92,75 @@ func validWifiKey(s string) bool {
 	return true
 }
 
+// validWifiChannel accepts "auto" or a channel number valid for the band.
+func validWifiChannel(band, ch string) bool {
+	if ch == "auto" {
+		return true
+	}
+	n, err := strconv.Atoi(ch)
+	if err != nil {
+		return false
+	}
+	switch band {
+	case "2g":
+		return n >= 1 && n <= 13
+	case "5g":
+		switch n {
+		case 36, 40, 44, 48, 52, 56, 60, 64,
+			100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+			149, 153, 157, 161, 165:
+			return true
+		}
+		return false
+	case "6g":
+		return n >= 1 && n <= 233
+	}
+	return false
+}
+
+// validWifiHtmode restricts channel widths to modes the band's hardware supports.
+func validWifiHtmode(band, ht string) bool {
+	switch band {
+	case "2g":
+		switch ht {
+		case "HT20", "HT40", "HT40+", "HT40-":
+			return true
+		}
+	case "5g":
+		switch ht {
+		case "HT20", "HT40", "HT40+", "HT40-", "VHT20", "VHT40", "VHT80":
+			return true
+		}
+	case "6g":
+		switch ht {
+		case "HT20", "HT40", "HE20", "HE40", "HE80", "HE160":
+			return true
+		}
+	}
+	return false
+}
+
+// validWifiTxpower accepts "auto" or an integer dBm value in a sane range.
+func validWifiTxpower(tp string) bool {
+	if tp == "auto" {
+		return true
+	}
+	n, err := strconv.Atoi(tp)
+	return err == nil && n >= 1 && n <= 30
+}
+
+func wifiBandLabel(band string) string {
+	switch band {
+	case "2g":
+		return "2.4 GHz"
+	case "5g":
+		return "5 GHz"
+	case "6g":
+		return "6 GHz"
+	}
+	return band
+}
+
 func (a *webApp) handleWirelessGet(w *webResp, r *webReq) {
 	radios := a.readWifi(r.Context())
 	writeJSON(w, statusOK, map[string]any{"supported": len(radios) > 0, "radios": radios})
@@ -98,6 +171,9 @@ type wifiRadioInput struct {
 	Enabled bool   `json:"enabled"`
 	SSID    string `json:"ssid"`
 	Key     string `json:"key"`
+	Channel string `json:"channel"`
+	Htmode  string `json:"htmode"`
+	Txpower string `json:"txpower"`
 }
 
 func (a *webApp) handleWirelessSave(w *webResp, r *webReq) {
@@ -133,6 +209,9 @@ func (a *webApp) handleWirelessSave(w *webResp, r *webReq) {
 		ssid    string
 		key     string
 		enabled bool
+		channel string
+		htmode  string
+		txpower string
 	}
 	changes := make([]change, 0, len(in.Radios))
 	seen := map[string]bool{}
@@ -160,7 +239,34 @@ func (a *webApp) handleWirelessSave(w *webResp, r *webReq) {
 			writeErr(w, statusBadRequest, "Wi-Fi 密码需为 8–63 位可打印 ASCII 字符")
 			return
 		}
-		changes = append(changes, change{r: r, ssid: ssid, key: key, enabled: x.Enabled})
+		channel := strings.TrimSpace(x.Channel)
+		if channel != "" && channel != r.Channel && !validWifiChannel(r.Band, channel) {
+			writeErr(w, statusBadRequest, "信道无效（"+wifiBandLabel(r.Band)+"）")
+			return
+		}
+		htmode := strings.TrimSpace(x.Htmode)
+		if htmode != "" && htmode != r.Htmode && !validWifiHtmode(r.Band, htmode) {
+			writeErr(w, statusBadRequest, "频宽模式无效（"+wifiBandLabel(r.Band)+"）")
+			return
+		}
+		txpower := strings.TrimSpace(x.Txpower)
+		if txpower != "" && txpower != r.Txpower && !validWifiTxpower(txpower) {
+			writeErr(w, statusBadRequest, "发射功率需为 1–30 dBm 的整数，或 auto 表示自动")
+			return
+		}
+		effCh, effHt := r.Channel, r.Htmode
+		if channel != "" {
+			effCh = channel
+		}
+		if htmode != "" {
+			effHt = htmode
+		}
+		if r.Band == "5g" && effHt == "VHT80" && effCh != "" && effCh != "auto" && effCh == "165" {
+			writeErr(w, statusBadRequest, "5 GHz 的 80 MHz 频宽不支持 165 信道")
+			return
+		}
+		changes = append(changes, change{r: r, ssid: ssid, key: key, enabled: x.Enabled,
+			channel: channel, htmode: htmode, txpower: txpower})
 	}
 
 	changed := false
@@ -201,6 +307,38 @@ func (a *webApp) handleWirelessSave(w *webResp, r *webReq) {
 				return
 			}
 			changed = true
+		}
+		if c.channel != "" && c.channel != r.Channel {
+			if err := set(r.Device, "channel", c.channel); err != nil {
+				writeErr(w, statusInternalServerError, "写入信道失败："+err.Error())
+				return
+			}
+			changed = true
+		}
+		if c.htmode != "" && c.htmode != r.Htmode {
+			if err := set(r.Device, "htmode", c.htmode); err != nil {
+				writeErr(w, statusInternalServerError, "写入频宽失败："+err.Error())
+				return
+			}
+			changed = true
+		}
+		if c.txpower != "" {
+			switch {
+			case c.txpower == "auto":
+				if r.Txpower != "" {
+					if _, err := a.run(ctx, "uci", "delete", "wireless."+r.Device+".txpower"); err != nil {
+						writeErr(w, statusInternalServerError, "清除发射功率失败："+err.Error())
+						return
+					}
+					changed = true
+				}
+			case c.txpower != r.Txpower:
+				if err := set(r.Device, "txpower", c.txpower); err != nil {
+					writeErr(w, statusInternalServerError, "写入发射功率失败："+err.Error())
+					return
+				}
+				changed = true
+			}
 		}
 	}
 

@@ -738,8 +738,11 @@ func TestWebWirelessGetAndSave(t *testing.T) {
 	for k, v := range map[string]string{
 		"wireless.radio0.band":               "2g",
 		"wireless.radio0.channel":            "auto",
+		"wireless.radio0.htmode":             "HT20",
 		"wireless.radio1.band":               "5g",
 		"wireless.radio1.channel":            "36",
+		"wireless.radio1.htmode":             "VHT80",
+		"wireless.radio1.txpower":            "18",
 		"wireless.default_radio0.device":     "radio0",
 		"wireless.default_radio0.ssid":       "MTUN",
 		"wireless.default_radio0.key":        "mtun8888",
@@ -757,6 +760,12 @@ func TestWebWirelessGetAndSave(t *testing.T) {
 		fs.mu.Lock()
 		defer fs.mu.Unlock()
 		return fs.uci[k]
+	}
+	hasUCI := func(k string) bool {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		_, ok := fs.uci[k]
+		return ok
 	}
 	countCalls := func(sub string) int {
 		fs.mu.Lock()
@@ -789,12 +798,27 @@ func TestWebWirelessGetAndSave(t *testing.T) {
 	if r1["device"] != "radio1" || r1["band"] != "5g" || r1["ssid"] != "MTUN-5G" {
 		t.Fatalf("radio1: %v", r1)
 	}
+	if r0["htmode"] != "HT20" || r0["txpower"] != "" || r0["channel"] != "auto" {
+		t.Fatalf("radio0 radio options: %v", r0)
+	}
+	if r1["channel"] != "36" || r1["htmode"] != "VHT80" || r1["txpower"] != "18" {
+		t.Fatalf("radio1 radio options: %v", r1)
+	}
 
 	bad := []map[string]any{
 		{"radios": []any{map[string]any{"device": "radio9", "enabled": true, "ssid": "X", "key": "12345678"}}},
 		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "", "key": "12345678"}}},
 		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "short"}}},
 		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": strings.Repeat("a", 33), "key": "12345678"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "12345678", "channel": "36"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "12345678", "channel": "14"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "12345678", "htmode": "VHT80"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "12345678", "txpower": "0"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "12345678", "txpower": "31"}}},
+		{"radios": []any{map[string]any{"device": "radio0", "enabled": true, "ssid": "X", "key": "12345678", "txpower": "abc"}}},
+		{"radios": []any{map[string]any{"device": "radio1", "enabled": true, "ssid": "X", "key": "12345678", "channel": "6"}}},
+		{"radios": []any{map[string]any{"device": "radio1", "enabled": true, "ssid": "X", "key": "12345678", "channel": "165", "htmode": "VHT80"}}},
+		{"radios": []any{map[string]any{"device": "radio1", "enabled": true, "ssid": "X", "key": "12345678", "htmode": "HE80"}}},
 		{"radios": []any{}},
 	}
 	for i, b := range bad {
@@ -806,11 +830,16 @@ func TestWebWirelessGetAndSave(t *testing.T) {
 	if uciVal("wireless.default_radio0.ssid") != "MTUN" {
 		t.Fatalf("bad input modified config: %v", uciVal("wireless.default_radio0.ssid"))
 	}
+	if uciVal("wireless.radio1.channel") != "36" || uciVal("wireless.radio1.htmode") != "VHT80" ||
+		uciVal("wireless.radio1.txpower") != "18" || uciVal("wireless.radio0.htmode") != "HT20" {
+		t.Fatalf("bad input modified radio options: %v", fs.uci)
+	}
 
-	// Rename 2.4G, change its key; disable 5G while leaving its key blank (keeps old key).
+	// Rename 2.4G, change its key/channel/width/power; disable 5G while leaving its key
+	// blank (keeps old key), move 5G to 149/HT40 and reset txpower to auto.
 	body := map[string]any{"radios": []any{
-		map[string]any{"device": "radio0", "enabled": true, "ssid": "Home", "key": "newpassword1"},
-		map[string]any{"device": "radio1", "enabled": false, "ssid": "MTUN-5G", "key": ""},
+		map[string]any{"device": "radio0", "enabled": true, "ssid": "Home", "key": "newpassword1", "channel": "6", "htmode": "HT40", "txpower": "20"},
+		map[string]any{"device": "radio1", "enabled": false, "ssid": "MTUN-5G", "key": "", "channel": "149", "htmode": "HT40", "txpower": "auto"},
 	}}
 	code, m = wc.do("POST", "/api/wireless", body, true)
 	if code != http.StatusOK || m["ok"] != true || m["reloaded"] != true {
@@ -821,6 +850,18 @@ func TestWebWirelessGetAndSave(t *testing.T) {
 	}
 	if uciVal("wireless.default_radio1.disabled") != "1" || uciVal("wireless.default_radio1.key") != "mtun8888" {
 		t.Fatalf("radio1 state wrong: disabled=%q key=%q", uciVal("wireless.default_radio1.disabled"), uciVal("wireless.default_radio1.key"))
+	}
+	if uciVal("wireless.radio0.channel") != "6" || uciVal("wireless.radio0.htmode") != "HT40" || uciVal("wireless.radio0.txpower") != "20" {
+		t.Fatalf("radio0 options not updated: %v", fs.uci)
+	}
+	if uciVal("wireless.radio1.channel") != "149" || uciVal("wireless.radio1.htmode") != "HT40" {
+		t.Fatalf("radio1 options not updated: %v", fs.uci)
+	}
+	if hasUCI("wireless.radio1.txpower") {
+		t.Fatalf("radio1 txpower should be removed for auto, got %q", uciVal("wireless.radio1.txpower"))
+	}
+	if rs, _ := m["radios"].([]any); len(rs) != 2 || rs[1].(map[string]any)["txpower"] != "" {
+		t.Fatalf("response radios: %v", m["radios"])
 	}
 	if !fs.hasCall("uci commit wireless") || !fs.hasCall("/sbin/wifi reload") {
 		t.Fatalf("missing commit/reload calls: %v", fs.calls)

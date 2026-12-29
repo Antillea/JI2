@@ -39,7 +39,9 @@ func newUDPReader(conn *net.UDPConn, batch int) *udpReader {
 	for i := range r.bufs {
 		b := make([]byte, maxRxPacket)
 		r.bufs[i] = b
-		r.iov[i] = unix.Iovec{Base: &b[0], Len: uint32(len(b))}
+		// Iovec.Len is uint32 on 32-bit ABIs and uint64 on 64-bit ones.
+		r.iov[i].Base = &b[0]
+		setIovLen(&r.iov[i], len(b))
 		r.mmsg[i].Hdr.Iov = &r.iov[i]
 		r.mmsg[i].Hdr.Iovlen = 1
 	}

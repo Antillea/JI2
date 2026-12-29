@@ -250,7 +250,7 @@ ssh root@192.168.77.1 '
 |---|---|
 | 概览 | 隧道状态主卡（运行状态、PID/RSS、策略路由、下载/上传实时速率与最近 2 分钟速率曲线）、**CPU 使用率**（两次 `/proc/stat` 采样的差值）、内存/存储占用条、运行时间、在线客户端数、WAN/wan6 与隧道详情、最后一条 `mtun:` 日志、重启隧道等快捷操作；每 5 秒自动刷新 |
 | 隧道 | 编辑 `/etc/mtun.conf`（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口），保存后自动 `/etc/init.d/mtun restart`；生成新 PSK；停止/重启隧道；重新应用策略路由；运行诊断（解析服务器地址、查路由、经 `api.ipify.org` 等探测出口 IP，并标出是否走了策略路由） |
-| 网络 | 修改主机名、LAN IP/掩码、DHCP 起始/数量、上游 DNS（写 UCI 后 `reload_config`，LAN 变更前二次确认，变更后可用新地址访问）；查看 WAN/wan6 详情；重连 WAN；配置 Wi-Fi（2.4G / 5G 各自的启用开关、SSID、密码、**信道、频宽、发射功率**；后端校验合法取值后写 UCI 并 `wifi reload`，极简无无线固件下自动隐藏并给出提示） |
+| 网络 | 修改主机名、LAN IP/掩码、DHCP 起始/数量、上游 DNS（写 UCI 后 `reload_config`，LAN 变更前二次确认，变更后可用新地址访问）；查看 WAN/wan6 详情；重连 WAN；配置 Wi-Fi（2.4G / 5G 各自的启用开关、SSID、密码、**信道、频宽、发射功率（自动/1–20 dBm 滑块）**；后端校验合法取值后写 UCI 并 `wifi reload`，极简无无线固件下自动隐藏并给出提示） |
 | 客户端 | 合并 `/tmp/dhcp.leases` 与 `/proc/net/arp`，列出主机名、IP、MAC、在线状态、租约到期时间 |
 | 日志 | `logread` 实时查看（20–500 行可选、自动刷新、关键字过滤并高亮命中） |
 | 系统 | 修改 root 密码（同步 SSH 与 Web）；重启防火墙、dnsmasq、网络、隧道；设备信息（型号/固件/内核/架构/CPU/负载/内存/存储） |

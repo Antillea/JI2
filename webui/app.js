@@ -621,6 +621,39 @@
     return sel;
   }
 
+  const POWER_DEFAULT = 17;
+  const POWER_MIN = 1;
+  const POWER_MAX = 20;
+
+  // 发射功率：滑块 1–20 dBm + “自动”（不写 txpower，交给驱动默认）。
+  // 若 UCI 里已有更大的历史值（后端允许到 30），滑块上限随之放大以原样保留。
+  function powerField(r) {
+    const cur = Number(r.txpower);
+    const autoOn = !(Number.isInteger(cur) && cur >= 1 && cur <= 30);
+    let val = autoOn ? POWER_DEFAULT : cur;
+    const max = Math.max(POWER_MAX, val);
+    const range = h('input', { type: 'range', class: 'range', min: String(POWER_MIN), max: String(max), step: '1', 'aria-label': bandLabel(r.band) + ' 发射功率（dBm）' });
+    range.value = String(val);
+    const auto = h('input', { type: 'checkbox' });
+    auto.checked = autoOn;
+    const out = h('output', { class: 'power-val' });
+    const sync = () => {
+      range.disabled = auto.checked;
+      out.textContent = auto.checked ? '自动' : range.value + ' dBm';
+      out.classList.toggle('is-auto', auto.checked);
+    };
+    range.addEventListener('input', sync);
+    auto.addEventListener('change', sync);
+    sync();
+    const el = h('div', { class: 'field power-field' },
+      h('span', { class: 'power-head' }, '发射功率', out),
+      h('div', { class: 'power-ctl' },
+        range,
+        h('label', { class: 'check power-auto' }, auto, '自动')),
+      h('small', { text: POWER_MIN + '–' + POWER_MAX + ' dBm，越大越强（' + POWER_MAX + ' dBm = 100 mW）' }));
+    return { el, range, auto };
+  }
+
   function renderWifi(data) {
     const list = $('wifiList');
     list.textContent = '';
@@ -638,8 +671,7 @@
       key.value = r.key || '';
       const channel = selectField(channelOptions(r.band, r.channel || 'auto'), r.channel || 'auto');
       const htmode = selectField(htmodeOptions(r.band, r.htmode || ''), r.htmode || '');
-      const power = h('input', { type: 'number', min: '1', max: '30', step: '1', inputmode: 'numeric', placeholder: '自动', autocomplete: 'off' });
-      power.value = r.txpower || '';
+      const power = powerField(r);
       const item = h('div', { class: 'wifi-radio', 'data-device': r.device },
         h('div', { class: 'wifi-radio-head' },
           h('span', { class: 'band-chip', text: bandLabel(r.band) }),
@@ -650,8 +682,8 @@
         h('div', { class: 'form-grid cols-3 wifi-radio-adv' },
           h('label', { class: 'field' }, h('span', { text: '信道' }), channel),
           h('label', { class: 'field' }, h('span', { text: '频宽' }), htmode),
-          h('label', { class: 'field' }, h('span', { text: '发射功率（dBm）' }), power)));
-      item._el = { en, ssid, key, channel, htmode, power };
+          power.el));
+      item._el = { en, ssid, key, channel, htmode, powerRange: power.range, powerAuto: power.auto };
       list.append(item);
     }
   }
@@ -987,7 +1019,7 @@
           key: item._el.key.value,
           channel: item._el.channel.value,
           htmode: item._el.htmode.value,
-          txpower: item._el.power.value.trim() || 'auto',
+          txpower: item._el.powerAuto.checked ? 'auto' : String(item._el.powerRange.value),
         });
       }
       if (!radios.length) { toast('当前固件不支持无线', 'warn'); return; }
@@ -995,7 +1027,7 @@
         if (!r.ssid) { toast('SSID 不能为空', 'warn'); return; }
         if (!r.key || r.key.length < 8 || r.key.length > 63) { toast('Wi-Fi 密码需为 8–63 位', 'warn'); return; }
         if (r.txpower !== 'auto' && !(/^\d+$/.test(r.txpower) && Number(r.txpower) >= 1 && Number(r.txpower) <= 30)) {
-          toast('发射功率需为 1–30 的整数，留空表示自动', 'warn');
+          toast('发射功率需在 1–30 dBm 范围内，或勾选“自动”', 'warn');
           return;
         }
       }

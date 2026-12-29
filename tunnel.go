@@ -16,6 +16,7 @@ const (
 	helloMaxTries      = 5
 	livenessPoll       = 500 * time.Millisecond
 	maxRxPacket        = 2048
+	rxBatchSize        = 16
 )
 
 type sendFunc func(pkt []byte, s *session) error
@@ -110,7 +111,7 @@ func txLoop(st *atomic.Pointer[session], tunFd, mtu int, keepalive time.Duration
 
 // clientRx owns all client-side handshake and receive state.
 func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd int, keepalive time.Duration) {
-	rxBuf := make([]byte, maxRxPacket)
+	ur := newUDPReader(conn, rxBatchSize)
 	var (
 		cr        [randSize]byte
 		pending   bool
@@ -156,46 +157,53 @@ func clientRx(st *atomic.Pointer[session], conn *net.UDPConn, psk []byte, tunFd 
 
 	for {
 		s := st.Load()
-		n, err := conn.Read(rxBuf)
+		n, err := ur.ReadBatch()
 		if err == nil {
-			got := false
-			switch {
-			case rxBuf[0] == msgReply && n == replyLen && pending && validReply(psk, rxBuf[:n], cr[:]):
-				now = time.Now()
-				sr := rxBuf[1+randSize : 1+2*randSize]
-				if ns, e := newSession(psk, cr[:], sr, false); e == nil {
-					st.Store(ns)
-					lastRecv = now
-					pktsSinceClock = 0
-					pending = false
-					tries = 0
-					stats.handshakeOK.Add(1)
-					rearm(now)
-					log.Printf("mtun: session established with server %s", conn.RemoteAddr())
+			for k := 0; k < n; k++ {
+				rxBuf := ur.Packet(k)
+				if len(rxBuf) == 0 {
+					continue
 				}
-			case rxBuf[0] == msgData:
-				if s != nil {
-					if pt, ok := openData(s, rxBuf[:n]); ok {
-						got = true
-						if len(pt) > 0 {
-							stats.rxPackets.Add(1)
-							if err := tunWrite(tunFd, pt); err != nil {
-								stats.tunWriteErr.Add(1)
+				got := false
+				switch {
+				case rxBuf[0] == msgReply && len(rxBuf) == replyLen && pending && validReply(psk, rxBuf, cr[:]):
+					now = time.Now()
+					sr := rxBuf[1+randSize : 1+2*randSize]
+					if ns, e := newSession(psk, cr[:], sr, false); e == nil {
+						st.Store(ns)
+						s = ns
+						lastRecv = now
+						pktsSinceClock = 0
+						pending = false
+						tries = 0
+						stats.handshakeOK.Add(1)
+						rearm(now)
+						log.Printf("mtun: session established with server %s", conn.RemoteAddr())
+					}
+				case rxBuf[0] == msgData:
+					if s != nil {
+						if pt, ok := openData(s, rxBuf); ok {
+							got = true
+							if len(pt) > 0 {
+								stats.rxPackets.Add(1)
+								if err := tunWrite(tunFd, pt); err != nil {
+									stats.tunWriteErr.Add(1)
+								}
 							}
 						}
+					} else {
+						stats.rxNoSession.Add(1)
 					}
-				} else {
-					stats.rxNoSession.Add(1)
 				}
-			}
-			if got {
-				pktsSinceClock++
-				if pktsSinceClock >= 128 {
-					pktsSinceClock = 0
-					now = time.Now()
-					lastRecv = now
-					if now.Add(livenessPoll / 2).After(dl) {
-						rearm(now)
+				if got {
+					pktsSinceClock++
+					if pktsSinceClock >= 128 {
+						pktsSinceClock = 0
+						now = time.Now()
+						lastRecv = now
+						if now.Add(livenessPoll / 2).After(dl) {
+							rearm(now)
+						}
 					}
 				}
 			}

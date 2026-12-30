@@ -262,6 +262,42 @@ function errorCode(e:unknown){return typeof e==="object"&&e!==null?Number((e as 
 function stripRadio(w:WirelessPayload):WirelessPayload{return {...w,radios:w.radios?.map(({key:_key,...r})=>r)}}
 function stripTunnel(t:TunnelPayload):TunnelPayload{const{key:_key,...safe}=t;return safe}
 function sessionTheme(){try{return localStorage.getItem("ji2-theme")==="dark"}catch{return false}}
+function LoginSun({size=15}:{size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></svg>}
+function LoginMoon({size=15}:{size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z"/></svg>}
+function LoginLock({size=12}:{size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>}
+function LoginScreen({auth,brand,dark,theme,preview,pass,setPass,error,busy,submit}:{auth:"loading"|"yes"|"no";brand:string;dark:boolean;theme:()=>void;preview:boolean;pass:string;setPass:(v:string)=>void;error:string;busy:boolean;submit:()=>Promise<void>}){
+ const [show,SS]=useState(false);
+ const name=brand.trim()||"JI2";
+ const mark=([...name][0]??"J").toUpperCase();
+ return <div className="ji2-login">
+  <div className="ji2-login-bar">
+   <button type="button" onClick={theme} className="ji2-login-theme" aria-label={dark?"切换浅色":"切换深色"}>{dark?<LoginSun/>:<LoginMoon/>}<span>{dark?"切换浅色":"切换深色"}</span></button>
+  </div>
+  <div className="ji2-login-body">
+   <section className="ji2-login-card" aria-labelledby="ji2-login-brand">
+    <header className="ji2-login-head">
+     <div className="ji2-login-mark" aria-hidden="true">{mark}</div>
+     <h1 id="ji2-login-brand" className="ji2-login-brand">{name}</h1>
+     <p className="ji2-login-sub">本地网关管理</p>
+    </header>
+    {auth==="loading"?<div className="ji2-login-loading" role="status"><span className="ji2-login-spinner" aria-hidden="true"/><span>正在检查会话…</span></div>:
+    <form className="ji2-login-form" onSubmit={e=>{e.preventDefault();void submit()}} noValidate>
+     <label className="ji2-login-label" htmlFor="ji2-login-pass">root 管理密码</label>
+     <div className="ji2-login-field">
+      <input id="ji2-login-pass" className="ji2-login-input" autoComplete="current-password" autoFocus type={show?"text":"password"} value={pass} onChange={e=>setPass(e.target.value)} placeholder="输入管理密码" aria-invalid={error?true:undefined} aria-describedby={error?"ji2-login-error":undefined}/>
+      <button type="button" className="ji2-login-eye" onClick={()=>SS(v=>!v)} aria-label={show?"隐藏密码":"显示密码"} title={show?"隐藏密码":"显示密码"}>{show?<IconEyeOff size={16}/>:<IconEye size={16}/>}</button>
+     </div>
+     {error&&<p id="ji2-login-error" className="ji2-login-error" role="alert"><IconCircleAlert size={15}/><span>{error}</span></p>}
+     <button type="submit" disabled={busy||!pass} className="u5-btn u5-btn-primary ji2-login-submit">{busy?"登录中…":"登录"}</button>
+    </form>}
+    <footer className="ji2-login-foot">
+     <span className="ji2-login-note"><LoginLock/>{preview?"离线预览":"仅局域网访问"}</span>
+     <span>凭据仅用于本次登录，不会保存在浏览器</span>
+    </footer>
+   </section>
+  </div>
+ </div>
+}
 export function App({api,preview=false,initialRates=[]}:{api:Api;preview?:boolean;initialRates?:RatePoint[]}){
  const start=location.hash.slice(1) as Page;
  const [page,SP]=useState<Page>(keys.includes(start)?start:"overview"),[auth,SA]=useState<"loading"|"yes"|"no">("loading"),[loginPass,LP]=useState(""),[loginError,LE]=useState(""),[busy,SB]=useState(false);
@@ -278,6 +314,16 @@ export function App({api,preview=false,initialRates=[]}:{api:Api;preview?:boolea
  const theme=()=>SD(v=>!v);
  useEffect(()=>{document.documentElement.classList.toggle("dark",dark);try{localStorage.setItem("ji2-theme",dark?"dark":"light")}catch{}},[dark]);
  useEffect(()=>{if(toastText){const t=setTimeout(()=>TT(""),5000);return()=>clearTimeout(t)}},[toastText]);
+ useEffect(()=>{
+  const name=brandTitle.trim()||"JI2";
+  document.title=preview?`${name} · 离线预览`:`${name} · 网关管理`;
+  const ch=([...name][0]??"J").toUpperCase();
+  const esc=(c:string)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]??c);
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="2" y="2" width="44" height="44" rx="11" fill="#006fff"/><text x="24" y="25.5" text-anchor="middle" dominant-baseline="central" font-family="-apple-system,Segoe UI,sans-serif" font-size="25" font-weight="700" fill="#fff">${esc(ch)}</text></svg>`;
+  let link=document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if(!link){link=document.createElement("link");link.rel="icon";link.type="image/svg+xml";document.head.appendChild(link)}
+  link.href="data:image/svg+xml,"+encodeURIComponent(svg);
+ },[brandTitle,preview]);
  useEffect(()=>{const c=new AbortController();api.auth(c.signal).then(r=>{if(!c.signal.aborted)SA(r.authed?"yes":"no")}).catch(e=>{if(!c.signal.aborted){LE(errorText(e));SA("no")}});api.brand(c.signal).then(r=>{if(!c.signal.aborted&&typeof r.title==="string"&&r.title.trim())BT(r.title)}).catch(()=>{});return()=>c.abort()},[api]);
  const unauthorized=useCallback((err:unknown)=>{if(errorCode(err)===401){clearSession();LE("登录已过期，请重新登录。");return true}return false},[clearSession]);
  const onStatus=useCallback((r:StatusPayload)=>{DS(r);if(typeof r.system?.title==="string"&&r.system.title.trim())BT(r.system.title);SF("live");NE("")},[]);
@@ -334,7 +380,7 @@ export function App({api,preview=false,initialRates=[]}:{api:Api;preview?:boolea
  };
  const ask:Confirm=(title,desc,fn,danger=false)=>{if(!writeRef.current)PD({title:preview?"模拟"+title:title,desc:desc+(preview?" 本次为离线模拟。":""),fn,danger})};
  const login=async()=>{if(writeRef.current||!loginPass)return;writeRef.current=true;SB(true);LE("");try{await api.login(loginPass);LP("");SA("yes")}catch(e){LP("");LE(errorText(e))}finally{writeRef.current=false;SB(false)}};
- if(auth!=="yes")return <div className="flex min-h-dvh items-center justify-center px-4 bg-[var(--u5-m-bg)]"><section className="u5-m-card w-full max-w-[380px] p-6"><div className="text-center font-semibold text-[length:var(--u5-fs-hero)]">{brandTitle}</div><p className={"pb-5 text-center "+tertiary}>本地网关管理</p>{auth==="loading"?<p className="text-center py-3">正在检查会话…</p>:<form onSubmit={e=>{e.preventDefault();void login()}}><label className="flex flex-col gap-2 mb-4"><span>root 管理密码</span><input className="u5-input" autoComplete="current-password" type="password" value={loginPass} onChange={e=>LP(e.target.value)} /></label>{loginError&&<p className="pb-3 text-[var(--u5-bad)]">{loginError}</p>}<button type="submit" disabled={busy||!loginPass} className="u5-btn u5-btn-primary w-full">{busy?"登录中…":"登录"}</button></form>}<p className={"text-center mt-3 text-[length:var(--u5-fs-xs)] "+tertiary}>{preview?"离线预览":"仅局域网访问"}</p><div className="flex justify-center mt-2"><B onClick={theme}>{dark?"切换浅色":"切换深色"}</B></div></section></div>;
+ if(auth!=="yes")return <LoginScreen auth={auth} brand={brandTitle} dark={dark} theme={theme} preview={preview} pass={loginPass} setPass={v=>{LP(v);if(loginError)LE("")}} error={loginError} busy={busy} submit={login}/>;
  const p:Props={page,api,preview,data,network,wireless,tunnel,deviceList,history,rateNow,logData,go,openDevice:ST,search:()=>{SQ("");SS(true)},dark,theme,refresh,busy,perform,ask,notice:TT,loggedOut:clearSession,setLogQuery:LQ,logQuery,logLines,setLogLines:LL,brand:brandTitle,setBrand:BT};
  const View=page==="overview"?Overview:page==="clients"?Clients:page==="hardware"?Network:page==="proxy"?Tunnel:page==="timeline"?Logs:System;
  const stale=!live?"paused":fresh;

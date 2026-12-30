@@ -5,3 +5,46 @@
 .ji2-toast{position:fixed;left:50%;bottom:20px;z-index:90;transform:translateX(-50%);white-space:normal;max-width:calc(100vw - 32px);padding:12px 16px;border-radius:var(--u5-r-ctrl);color:var(--u5-surface);background:var(--u5-ink);font-size:var(--u5-fs-sm);box-shadow:var(--u5-shadow-modal)}
 @media(max-width:767px){.ji2-form-group{display:flex;flex-direction:column;gap:16px;border:none;background:var(--u5-surface);margin-top:16px;padding:16px;border-radius:var(--u5-r-panel)}.ji2-form-grid{grid-template-columns:1fr;gap:12px}.ji2-log-row{grid-template-columns:88px 45px minmax(0,1fr);gap:4px 8px}.ji2-log-row>span:last-child{grid-column:1/-1}.ji2-toast{bottom:92px}}
 
+
+/* Login screen: brand hero, focused password field and calm footer on the shared token system. */
+.ji2-login{position:relative;isolation:isolate;display:flex;flex-direction:column;min-height:100dvh;overflow:hidden;background:var(--u5-m-bg);color:var(--u5-ink)}
+.ji2-login::before{content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;background-image:radial-gradient(color-mix(in srgb,var(--u5-ink) 9%,transparent) 1px,transparent 1px);background-size:24px 24px;-webkit-mask-image:radial-gradient(ellipse 68% 58% at 50% 42%,#000 18%,transparent 76%);mask-image:radial-gradient(ellipse 68% 58% at 50% 42%,#000 18%,transparent 76%)}
+.ji2-login::after{content:"";position:absolute;left:50%;top:-22%;z-index:-1;width:min(760px,130vw);aspect-ratio:1;transform:translateX(-50%);pointer-events:none;background:radial-gradient(circle,color-mix(in srgb,var(--u5-blue) 18%,transparent) 0%,transparent 62%)}
+.ji2-login-bar{position:relative;z-index:1;display:flex;justify-content:flex-end;width:100%;max-width:440px;margin:0 auto;padding:14px 16px 0}
+.ji2-login-theme{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--u5-border);border-radius:var(--u5-r-pill);background:var(--u5-surface);color:var(--u5-ink-2);font-size:var(--u5-fs-sm);font-weight:500;line-height:1;cursor:pointer;transition:background-color .14s ease,border-color .14s ease,color .14s ease}
+.ji2-login-theme:hover{border-color:var(--u5-border-strong);background:var(--u5-hover);color:var(--u5-ink)}
+.ji2-login-theme:focus-visible{outline:2px solid var(--u5-blue);outline-offset:2px}
+.ji2-login-body{position:relative;z-index:1;display:flex;flex:1;align-items:center;justify-content:center;padding:12px 16px 36px}
+.ji2-login-card{width:100%;max-width:400px;padding:34px 30px 22px;border:1px solid var(--u5-border);border-radius:calc(var(--u5-r-lg) + 4px);background:var(--u5-surface);box-shadow:0 24px 56px -20px rgba(0,0,0,.28),0 2px 8px rgba(0,0,0,.05)}
+.dark .ji2-login-card{border-color:var(--u5-border);box-shadow:0 28px 64px -24px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.02)}
+.ji2-login-head{display:flex;flex-direction:column;align-items:center;text-align:center}
+.ji2-login-mark{display:flex;align-items:center;justify-content:center;width:58px;height:58px;border-radius:17px;background:linear-gradient(145deg,var(--u5-blue),color-mix(in srgb,var(--u5-blue) 52%,#000));color:#fff;font-size:27px;font-weight:700;line-height:1;letter-spacing:-.02em;box-shadow:0 12px 24px -10px color-mix(in srgb,var(--u5-blue) 70%,transparent),inset 0 1px 0 rgba(255,255,255,.3);user-select:none}
+.ji2-login-brand{max-width:100%;margin:16px 0 0;font-size:clamp(24px,6vw,30px);font-weight:650;line-height:1.2;letter-spacing:-.025em;color:var(--u5-ink);overflow-wrap:anywhere}
+.ji2-login-sub{margin:6px 0 0;font-size:var(--u5-fs-base);letter-spacing:.06em;color:var(--u5-ink-3)}
+.ji2-login-loading{display:flex;align-items:center;justify-content:center;gap:8px;padding:34px 0 12px;font-size:var(--u5-fs-sm);color:var(--u5-ink-3)}
+.ji2-login-spinner{width:14px;height:14px;border-radius:50%;border:2px solid var(--u5-border);border-top-color:var(--u5-blue);animation:ji2-login-spin .8s linear infinite}
+@keyframes ji2-login-spin{to{transform:rotate(360deg)}}
+.ji2-login-form{display:flex;flex-direction:column;margin-top:26px}
+.ji2-login-label{margin-bottom:8px;font-size:var(--u5-fs-sm);font-weight:500;color:var(--u5-ink-2)}
+.ji2-login-field{position:relative}
+.ji2-login-input{width:100%;height:44px;padding:0 44px 0 14px;border:1px solid var(--u5-border);border-radius:var(--u5-r-md);background:var(--u5-m-bg);color:var(--u5-ink);font-size:16px;line-height:1.2;outline:none;transition:border-color .15s ease,box-shadow .15s ease,background-color .15s ease}
+.ji2-login-input::placeholder{color:var(--u5-ink-3);font-size:var(--u5-fs-base);opacity:.9}
+.ji2-login-input:hover{border-color:var(--u5-border-strong)}
+.ji2-login-input:focus{border-color:var(--u5-blue);background:var(--u5-surface);box-shadow:0 0 0 4px var(--u5-blue-soft)}
+.ji2-login-input[aria-invalid="true"]{border-color:color-mix(in srgb,var(--u5-bad) 55%,transparent)}
+.ji2-login-input[aria-invalid="true"]:focus{border-color:var(--u5-bad);box-shadow:0 0 0 4px var(--u5-bad-soft)}
+.ji2-login-eye{position:absolute;top:50%;right:6px;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border:0;border-radius:var(--u5-r-sm);background:transparent;color:var(--u5-ink-3);cursor:pointer;transform:translateY(-50%);transition:background-color .14s ease,color .14s ease}
+.ji2-login-eye:hover{background:var(--u5-hover);color:var(--u5-ink)}
+.ji2-login-eye:focus-visible{outline:2px solid var(--u5-blue);outline-offset:1px}
+.ji2-login-error{display:flex;align-items:flex-start;gap:7px;margin:10px 0 0;padding:9px 11px;border-radius:var(--u5-r-sm);background:var(--u5-bad-soft);color:var(--u5-bad);font-size:var(--u5-fs-sm);line-height:1.45}
+.ji2-login-error>svg{flex-shrink:0;margin-top:1px}
+.ji2-login-submit{width:100%;height:44px;margin-top:18px;border-radius:var(--u5-r-md);font-size:var(--u5-fs-md);font-weight:600;letter-spacing:.04em;box-shadow:0 10px 22px -10px color-mix(in srgb,var(--u5-blue) 75%,transparent);transition:background-color .14s ease,transform .12s ease,box-shadow .14s ease}
+.ji2-login-submit:disabled{opacity:1;background:var(--u5-blue-soft);color:var(--u5-blue);box-shadow:none;transform:none;cursor:not-allowed}
+.ji2-login-submit:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 14px 24px -10px color-mix(in srgb,var(--u5-blue) 78%,transparent)}
+.ji2-login-submit:active:not(:disabled){transform:translateY(0);box-shadow:0 6px 14px -8px color-mix(in srgb,var(--u5-blue) 75%,transparent)}
+.ji2-login-submit:focus-visible{outline:2px solid var(--u5-blue);outline-offset:2px}
+.ji2-login-foot{display:flex;flex-direction:column;align-items:center;gap:5px;margin-top:22px;padding-top:16px;border-top:1px solid var(--u5-hairline);text-align:center;font-size:var(--u5-fs-xs);color:var(--u5-ink-3)}
+.ji2-login-note{display:inline-flex;align-items:center;gap:5px;font-size:var(--u5-fs-sm);font-weight:500;color:var(--u5-ink-2)}
+.ji2-login-note svg{color:var(--u5-ok)}
+@media(max-width:767px){.ji2-login-card{padding:30px 22px 20px}.ji2-login-mark{width:54px;height:54px;border-radius:16px;font-size:25px}}
+@media(prefers-reduced-motion:reduce){.ji2-login-spinner{animation:none}.ji2-login-submit,.ji2-login-theme,.ji2-login-input{transition:none}}

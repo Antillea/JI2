@@ -27,7 +27,8 @@ def handler(route):
  if u.path=='/api/brand':send({'title':brand['title']});return
  if u.path=='/api/auth':send({'authed':state['auth'],'csrf':csrf} if state['auth'] else {'authed':False});return
  if u.path=='/api/login':
-  assert req.method=='POST' and body=={'password':'preview-test-only'}
+  assert req.method=='POST'
+  if body!={'password':'preview-test-only'}:send({'error':'密码错误'},401);return
   state['auth']=True;send({'ok':True,'csrf':csrf},h={'Set-Cookie':'mtunweb=fake; Path=/; HttpOnly; SameSite=Strict'});return
  if not state['auth'] or state['expired']:send({'error':'未登录或会话已过期'},401);return
  if req.method=='POST':
@@ -66,7 +67,15 @@ with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_EXECUTABLE'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage','--disable-background-networking'])
  ctx=b.new_context(viewport={'width':1440,'height':990},locale='zh-CN');ctx.route('**/*',handler)
  page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on('console',lambda x:violations.append(x.text) if 'Content Security Policy' in x.text else None)
- page.goto('http://router.invalid/');page.get_by_text('root 管理密码').wait_for();page.get_by_label('root 管理密码').fill('preview-test-only');page.get_by_role('button',name='登录',exact=True).click()
+ page.goto('http://router.invalid/');page.get_by_text('root 管理密码').wait_for()
+ assert page.locator('.ji2-login-brand').inner_text()=='JI2' and page.locator('.ji2-login-mark').inner_text()=='J' and page.title()=='JI2 · 网关管理'
+ assert page.locator('link[rel="icon"]').get_attribute('href').startswith('data:image/svg+xml,')
+ page.get_by_label('root 管理密码').fill('wrong-password');page.get_by_role('button',name='显示密码').click();assert page.get_by_label('root 管理密码').get_attribute('type')=='text'
+ page.get_by_role('button',name='隐藏密码').click();assert page.get_by_label('root 管理密码').get_attribute('type')=='password'
+ page.get_by_role('button',name='登录',exact=True).click();page.get_by_text('密码错误',exact=True).wait_for();page.wait_for_timeout(200)
+ assert page.get_by_text('密码错误',exact=True).evaluate("e=>getComputedStyle(e.closest('.ji2-login-error')).backgroundColor")!='rgba(0, 0, 0, 0)'
+ page.get_by_label('root 管理密码').fill('preview-test-only');assert page.get_by_text('密码错误',exact=True).count()==0
+ page.get_by_role('button',name='登录',exact=True).click()
  page.get_by_text('TUN test fixture',exact=True).wait_for();page.get_by_text('MTUN 实时吞吐',exact=True).wait_for();assert page.get_by_text('暂无采样',exact=True).is_visible();page.wait_for_timeout(5500)
  assert '暂无采样' not in page.locator('.u5-main-scroll').inner_text()
  assert not page.get_by_text('合成示例',exact=False).is_visible()
@@ -87,6 +96,8 @@ with sync_playwright() as p:
  assert ('POST','/api/system/brand') in [(a,b) for a,b,_,_ in calls]
  # Session expiration on the next guarded lookup.
  state['expired']=True;page.get_by_role('button',name='网络终端',exact=True).click();page.get_by_text('登录已过期，请重新登录。',exact=True).wait_for()
+ assert page.locator('.ji2-login-brand').inner_text()=='Home Gateway' and page.locator('.ji2-login-mark').inner_text()=='H' and page.title()=='Home Gateway · 网关管理'
+ assert page.locator('link[rel="icon"]').get_attribute('href').startswith('data:image/svg+xml,')
  print('production calls',[(a,b) for a,b,_,_ in calls],flush=True)
  assert ('GET','/api/rates') in [(a,b) for a,b,_,_ in calls]
  print('production errors',errors,'bad',bad,'CSP',violations,flush=True)

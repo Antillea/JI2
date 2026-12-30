@@ -29,7 +29,8 @@
 | 传输 | UDP 到达 VPS（外层支持 IPv4 / IPv6），内层承载原始 IPv4 包 |
 | 加密 | ChaCha20-Poly1305（RFC 8439），每方向独立密钥，64-bit 计数器 nonce；mipsle 路由器使用自带 `internal/soft` 实现（5×26-bit limb Poly1305；ChaCha20 核心、ChaCha20+XOR 融合循环与 Poly1305 多块循环为手写 MIPS32 汇编，Poly1305 用 MIPS32r2 `MADD` 乘加；对齐缓冲走字读写快路径），规避 Go 标准库在 mipsle 上回退到 64-bit 通用慢路径的问题；VPS（amd64/arm64 等非 MIPS 平台）自动切到 `x/crypto/chacha20poly1305` 的原生汇编实现，线格式完全一致 |
 | 握手 | 1-RTT，PSK + 双向随机数，HMAC-SHA256 认证，密钥由握手随机数派生 |
-| 抗重放 | 2048 位环形窗口（按计数器取模定位，顺序包推进 O(1)，跳号只清空中间槽位） |
+| 抗重放 | 数据：2048 位环形窗口（按计数器取模定位，顺序包推进 O(1)，跳号只清空中间槽位）；握手：服务端按 `client_rand` 缓存 30 分钟，跨来源重放静默丢弃且不会顶替当前会话 |
+| 抗探测 | v2 握手无固定类型字节、带随机长度填充；数据头/计数器按会话密钥掩码；握手包按来源限速（20 次突发 + 1 次/秒）；非法包与探测包一律静默丢弃 |
 | 可观测性 | 进程内计数器（收发数据包、发送失败、重放/过旧、认证失败、无会话丢弃、TUN 写入失败、握手成功/超时、保活）每 5 秒原子快照到 `/tmp/mtun.stats`；Web 控制台汇总这些计数与 TUN 接口计数、内核 UDP/snmp 与 softnet 丢包、CPU 用户/系统/软中断分项、隧道进程 CPU 占比 |
 | 热路径 | 零分配：每方向一个预分配缓冲区，`Seal/Open` 原地加解密 |
 | 资源占用 | 真机实测 VmRSS ≈ **2.2–2.3 MB / 进程**（idle）；纯 Go 静态链接，无 cgo / 无 libc 依赖；含内嵌 Web 控制台的 mipsle 发布二进制约 **4.2 MB**（stripped） |
@@ -76,29 +77,48 @@ LAN 客户端 ──▶ br-lan ──(policy rule: lookup 200 / default dev mtun
 
 ## 协议
 
+客户端优先使用 v2 线格式，服务端同时兼容旧版 v1 客户端：可以先升级 VPS 再升级路由器，也可以先升级路由器（新客户端在 v2 无响应时会自动回退到 v1，直到 VPS 升级完成）。
+
+### v2（当前默认）
+
 握手（UDP）：
+
+```
+C -> S  Hello2: [cr 16][HMAC 16][random padding 32..127]       64..159 B
+S -> C  Reply2: [cr 16][sr 16][HMAC 16][random padding 32..127] 80..175 B
+```
+
+- `HMAC = HMAC(psk, "mtun-v2-hello" | cr | padding)[:16]`，Reply 为 `"mtun-v2-reply" | cr | sr | padding`
+- 没有固定类型字节与固定包长；重传同一 Hello 时沿用相同随机数，服务端会复用并重发缓存的同一 Reply
+- 派生：`key_c2s = HMAC(psk, "mtun-v2-c2s" | cr | sr)`，`key_s2c = HMAC(psk, "mtun-v2-s2c" | cr | sr)`；
+  头部掩码 `mask_c2s = HMAC(psk, "mtun-v2-c2s-mask" | cr | sr)[:12]`（`s2c` 同理）
+- 握手不校验时间戳，因此路由器时钟未同步也能立即建链；时钟全由隧道内 NTP 自行校准
+
+数据包：
+
+```
+[v2 12B 掩码头][ciphertext + Poly1305 tag 16]
+nonce = 0x00000000 || counter
+```
+
+- 12 字节头不再出现固定的 `0x03/0/0/0` 与明文计数器：前 4 字节为 `mask[0:4] XOR BE64(counter)[4:8]`，后 8 字节为 `mask[4:12] XOR BE64(counter)[0:8]`；包长不变，每包只多两次异或
+- 空载荷数据包 = 传统 keepalive；v2 客户端发送带 `0x00` 标记 + 随机填充的 keepalive（1–32B），服务端原样加密回显；keepalive 间隔在 6–10 秒（8s 的 0.75–1.25 倍）之间随机
+- 客户端约 26 秒（3×keepalive + 2s）未收到任何有效包 → 重新握手；服务端收到合法 Hello → 新会话替换旧会话
+- 服务端只接受当前会话 peer 地址的数据包
+- 服务端握手保护：同一 `cr` 从其他来源地址/端口或另一协议版本重放 → 静默丢弃且不替换当前会话；同一来源重传 → 返回缓存 Reply；`cr` 缓存 30 分钟（最多 1024 条），每来源握手令牌桶 20 次突发 + 1 次/秒
+
+### 旧版 v1（仅兼容）
+
+客户端仅在 v2 连续 2 次尝试无响应时回退到 v1，并在下次重握手时重新优先尝试 v2；服务端对 v1 使用相同的 `cr` 防重放与限速逻辑。v1 握手包固定为 33/49 字节并带 `0x01/0x02` 类型字节，数据头为 `[0x03][0][0][0][counter u64]`：
 
 ```
 C -> S  Hello : [0x01][client_rand 16][HMAC(psk,"mtun-v1-hello"|client_rand)[:16]]         33 B
 S -> C  Reply : [0x02][client_rand 16][server_rand 16][HMAC(psk,"mtun-v1-reply"|cr|sr)[:16]] 49 B
 ```
 
-派生：`key_c2s = HMAC(psk, "mtun-v1-c2s"|cr|sr)`，`key_s2c = HMAC(psk, "mtun-v1-s2c"|cr|sr)`。
-握手不校验时间戳，因此路由器时钟未同步也能立即建链；时钟全由隧道内 NTP 自行校准。
-
-数据包：
-
-```
-[0x03][0 0 0][counter u64 BE][ciphertext + Poly1305 tag 16]
-nonce = 0x00000000 || counter
-```
-
-- 空载荷数据包 = keepalive（客户端每 8s 发一次，服务端原样加密回显）
-- 客户端 24s 未收到任何有效包 → 重新握手；服务端收到合法 Hello → 新会话替换旧会话
-- 服务端只接受当前会话 peer 地址的数据包
-
 > **安全边界**：PSK 是静态的，不提供前向保密；KEY 泄漏等于隧道泄漏，请定期轮换。
 > 生成的 KEY 必须是 32 字节随机数的 base64（用 `mtun genkey`）。
+> v2 消除了固定包头/固定包长/固定心跳等明显指纹并补上了握手防重放，但没有做协议伪装（如 QUIC/TLS 仿真）或全流量填充。
 
 ## 路由器部署
 
@@ -418,7 +438,7 @@ MT7620A / MIPS 24KEc 580MHz，Padavan 3.4 内核上直接跑 mipsle 二进制；
 | 平台 | 仅 Linux（路由器和 VPS）；Windows 下仅可 `genkey` 与跑单测 |
 | 内核缓冲 | 路由器 `/etc/sysctl.conf` 与 VPS `/etc/sysctl.d/90-mtun.conf` 已把 `rmem_max`/`wmem_max` 放大（1 MB / 4 MB），否则 `mtun` 设置的 1 MB / 4 MB socket 缓冲会被内核截断并出现 `Udp6RcvbufErrors` |
 | 防火墙共存 | 路由器上不要开 software flow offloading（会绕过策略路由/MSS） |
-| 安全 | 静态 PSK、无前向保密；握手不校验时间戳（故意，避免路由器时钟未同步时死锁） |
+| 安全 | 静态 PSK、无前向保密；握手不校验时间戳（故意，避免路由器时钟未同步时死锁）；v2 提供握手防重放、去固定指纹与随机 keepalive，但未做协议伪装/全流量填充 |
 
 ## 目录结构
 

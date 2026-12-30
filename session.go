@@ -16,11 +16,17 @@ const (
 type session struct {
 	tx, rx cipher.AEAD
 	rxWin  replayWindow
+	txMu   sync.Mutex
+	txCtr  uint64
 
-	txMu  sync.Mutex
-	txCtr uint64
-
-	peer netip.AddrPort // server side only
+	// v2 marks the hardened wire format (random-padded handshake + masked data
+	// header). v1 sessions are accepted on the server only for compatibility
+	// with older router clients.
+	v2     bool
+	txMask [headerSize]byte
+	rxMask [headerSize]byte
+	cr     [randSize]byte // client random that created this session
+	peer   netip.AddrPort // server side only
 }
 
 func (s *session) nextCtr() uint64 {

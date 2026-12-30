@@ -31,7 +31,7 @@ with sync_playwright() as p:
  d.wait_for_timeout(250);d.keyboard.press('Escape');d.get_by_role('dialog',name='终端详情').wait_for(state='detached')
  d.get_by_role('button',name='网络与无线',exact=True).click();d.get_by_text('局域网 IPv4 地址与网关主机名').wait_for();shot(d,"JI2-正式精简版-网络配置.png")
  d.get_by_role('tab',name='无线配置').click();d.get_by_text('无线加密固定 WPA2-PSK / CCMP；留空密码表示保留现有密钥').wait_for();shot(d,"JI2-正式精简版-无线配置.png")
- d.get_by_role('button',name='MTUN 隧道',exact=True).click();d.get_by_text('远端地址、接口配置及策略标记；留空密钥保留现有值').wait_for();shot(d,"JI2-正式精简版-隧道配置.png")
+ d.get_by_role('button',name='MTUN 隧道',exact=True).click();d.get_by_text('接口、地址、MTU、标记与 LAN 接口由设备自动识别或下拉选择，避免手填出错；服务器地址与密钥按服务端提供填写').wait_for();shot(d,"JI2-正式精简版-隧道配置.png")
  d.get_by_text('认证失败',exact=True).wait_for();d.get_by_text('认证失败',exact=True).scroll_into_view_if_needed();d.wait_for_timeout(250);d.screenshot(path=str(base/"JI2-正式精简版-隧道诊断.png"))
  d.get_by_role('button',name='检查连接').click();d.get_by_role('button',name='确认（模拟）').click();d.get_by_text('192.0.2.8',exact=True).wait_for()
  d.get_by_role('button',name='停止服务').click();d.get_by_role('button',name='确认（模拟）').click();d.get_by_role('button',name='启动服务').wait_for()

@@ -1473,6 +1473,28 @@ func (a *webApp) handleStatus(w *webResp, r *webReq) {
 	writeJSON(w, statusOK, a.buildStatus(r.Context()))
 }
 
+// listNetInterfaces returns the non-loopback interface names for form pickers.
+// /sys/class/net is preferred on OpenWrt (no netlink round trip); net.Interfaces
+// is the fallback for other platforms and tests.
+func listNetInterfaces() []string {
+	names := make([]string, 0, 8)
+	if entries, err := os.ReadDir("/sys/class/net"); err == nil {
+		for _, e := range entries {
+			if name := e.Name(); name != "lo" {
+				names = append(names, name)
+			}
+		}
+	} else if ifaces, err := net.Interfaces(); err == nil {
+		for _, ifi := range ifaces {
+			if ifi.Flags&net.FlagLoopback == 0 {
+				names = append(names, ifi.Name)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 func (a *webApp) handleTunnelGet(w *webResp, r *webReq) {
 	conf := a.readTunConf()
 	st := a.readTunStatus(r.Context())
@@ -1484,6 +1506,7 @@ func (a *webApp) handleTunnelGet(w *webResp, r *webReq) {
 		"mtu":        atoiDefault(conf.MTU, defaultMTU),
 		"mark":       conf.Mark,
 		"lan":        conf.LAN,
+		"interfaces": listNetInterfaces(),
 		"configured": st.Configured,
 		"running":    st.Running,
 		"status":     st,

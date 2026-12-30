@@ -44,7 +44,7 @@ export class MockApi implements Api{
  async clients(){return{clients:fakeClients.map(x=>({...x}))}}
  async network(){return this.net()}
  async wireless():Promise<WirelessPayload>{return{supported:true,radios:this.radios.map(r=>({...r,key:"",band:"2g",encryption:"psk2+ccmp"}))}}
- async tunnel():Promise<TunnelPayload>{return{...this.t,key:"",configured:true,running:this.running,status:this.tunStatus()}}
+ async tunnel():Promise<TunnelPayload>{return{...this.t,key:"",configured:true,running:this.running,status:this.tunStatus(),interfaces:["br-lan","eth0","eth0.2","mtun0","wlan0","wlan1"]}}
  async logs(lines:number,q:string):Promise<LogsPayload>{const filtered=fakeLogs.filter(x=>x.toLowerCase().includes(q.toLowerCase()));return{lines:filtered.slice(0,lines),total:filtered.length,shown:Math.min(lines,filtered.length)}}
  async saveNetwork(body:NetworkForm){const changed=body.lan_ip!==this.n.lan_ip;this.n={...body};return{...ok("网络设置已保存"),lan_changed:changed}}
  async saveWireless(radios:RadioForm[]){for(const r of radios){const i=this.radios.findIndex(x=>x.device===r.device);if(i>=0)this.radios[i]={...r,key:""}}return{...ok("无线设置已保存"),reloaded:true}}

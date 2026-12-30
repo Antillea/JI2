@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -470,6 +471,21 @@ func TestWebTunnelSaveRestartsService(t *testing.T) {
 	code, m = wc.do("GET", "/api/tunnel", nil, false)
 	if code != http.StatusOK || m["server"] != "[2400:cb00::2]:9443" || m["mtu"].(float64) != 1380 {
 		t.Fatalf("get tunnel: %d %v", code, m)
+	}
+	if _, ok := m["interfaces"].([]any); !ok {
+		t.Fatalf("get tunnel missing interfaces list: %v", m)
+	}
+}
+
+func TestListNetInterfaces(t *testing.T) {
+	names := listNetInterfaces()
+	for _, n := range names {
+		if n == "" || n == "lo" {
+			t.Fatalf("unexpected interface %q in %v", n, names)
+		}
+	}
+	if !sort.StringsAreSorted(names) {
+		t.Fatalf("interfaces not sorted: %v", names)
 	}
 }
 

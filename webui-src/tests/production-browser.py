@@ -37,7 +37,7 @@ def handler(route):
    assert body['radios'][0]['device']=='radio0' and body['radios'][0]['key']==''
    radio['radios'][0].update(body['radios'][0]);radio['radios'][0]['key']=secret;send({'ok':True,'reloaded':True,'message':'配置已保存'});return
   if u.path=='/api/tunnel':
-   assert body['lan']=='br-lan' and body['key']==''
+   assert body['server']=='[2001:db8::44]:4000' and body['tun']=='mtun0' and body['addr']=='10.8.0.2/30' and body['mtu']==1400 and body['mark']=='0x66' and body['lan']=='br-lan' and body['key']==''
    tunnel.update(body);tunnel['key']=secret;send({'ok':True,'restarted':False,'message':'配置已保存但未启动'});return
   if u.path=='/api/tunnel/action':
    if body['action']=='test':send({'server_ip':'198.51.100.44','route':'via br-lan','egress_ip':'192.0.2.55','egress_direct':True,'policy_ok':False});return
@@ -55,7 +55,7 @@ def handler(route):
  if u.path=='/api/clients':send({'clients':[{'hostname':'fixture-device','ip':'192.0.2.2','mac':'02:00:00:00:00:01','online':True,'iface':'br-lan','expires':int(time.time())+200}]});return
  if u.path=='/api/network':send(net);return
  if u.path=='/api/wireless':send(radio);return
- if u.path=='/api/tunnel':send({**tunnel,'status':tun()});return
+ if u.path=='/api/tunnel':send({**tunnel,'interfaces':['br-lan','eth0','eth0.2','mtun0','wlan0'],'status':tun()});return
  if u.path=='/api/logs':send({'lines':['12-29 12:00:00 daemon.info mtun: mocked log'],'shown':1,'total':1});return
  bad.append('Unexpected API '+u.path);send({'error':'unknown'},404)
 with sync_playwright() as p:
@@ -70,7 +70,8 @@ with sync_playwright() as p:
  page.get_by_role('tab',name='无线配置').click();page.get_by_text('无线加密固定 WPA2-PSK / CCMP；留空密码表示保留现有密钥').wait_for()
  assert page.get_by_label('新无线密码').input_value()=='' and secret not in page.content()
  page.get_by_role('button',name='保存设置').click();page.get_by_role('button',name='确认',exact=True).click();page.get_by_text('配置已保存',exact=True).wait_for()
- page.get_by_role('button',name='MTUN 隧道',exact=True).click();page.get_by_label('LAN 接口名').wait_for();assert page.get_by_label('LAN 接口名').input_value()=='br-lan' and page.get_by_label('新共享密钥').input_value()==''
+ page.get_by_role('button',name='MTUN 隧道',exact=True).click();page.get_by_label('LAN 接口名').wait_for();assert 'br-lan' in page.get_by_label('LAN 接口名').inner_text() and page.get_by_label('新共享密钥').input_value()=='' and page.get_by_label('MTU',exact=True).evaluate('e=>e.tagName')=='BUTTON'
+ page.get_by_label('服务器地址').fill('2001:db8::44:4000');page.get_by_label('MTU',exact=True).click();page.get_by_role('option',name='1400（上限）').click()
  page.get_by_role('button',name='保存配置').click();page.get_by_role('button',name='确认',exact=True).click();page.get_by_text('配置已保存，但 MTUN 未确认重启；请核实服务状态。',exact=True).wait_for()
  page.get_by_role('button',name='检查连接').click();page.get_by_role('button',name='确认',exact=True).click();page.get_by_text('警告：出口为直连，未通过隧道。',exact=True).wait_for()
  assert secret not in page.content()

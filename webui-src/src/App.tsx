@@ -74,7 +74,7 @@ function Search({value,set,placeholder}:{value:string;set:(v:string)=>void;place
 function Clients(p:Props){const [q,S]=useState(""),[fl,F]=useState<"all"|"online"|"offline">("all"),mobile=useCompactLayout(),all=p.deviceList??[],on=all.filter(x=>x.online).length;const list=all.filter(d=>(fl==="all"||(fl==="online")===d.online)&&[d.name,d.ip,d.mac].join(" ").toLowerCase().includes(q.toLowerCase()));return <PageWrap p={p}><Heading name="网络终端" desc="DHCP / ARP 记录；近期活动不代表即时探活，图标按设备名称推断。" right={<B onClick={p.refresh}>刷新</B>}/><div className="flex flex-wrap items-center justify-between gap-3 py-1 pb-4"><div className="flex flex-wrap items-center gap-3"><CapsuleSeg value={fl} onChange={F} options={[{id:"all",label:"全部 "+all.length},{id:"online",label:"近期活动 "+on},{id:"offline",label:"未活动 "+all.filter(x=>x.online===false).length}]}/><span className={"text-[length:var(--u5-fs-xs)] "+tertiary}>{list.length} 台</span></div><Search value={q} set={S} placeholder="搜索设备、IP 或 MAC"/></div>{mobile?<MobileDeviceList list={list} openDevice={p.openDevice}/>:<DeviceTable list={list} openDevice={p.openDevice}/>}</PageWrap>}
 function Group({name,desc,children}:{name:string;desc?:string;children:ReactNode}){return <section className="ji2-form-group"><div className="flex min-w-0 flex-col gap-1"><h2 className={title}>{name}</h2>{desc&&<div className={"text-[length:var(--u5-fs-xs)] "+tertiary}>{desc}</div>}</div><div className="ji2-form-body flex min-w-0 flex-col gap-3">{children}</div></section>}
 function Field({label,value,onChange,type="text",help}:{label:string;value:string;onChange:(n:string)=>void;type?:string;help?:string}){return <label className="ji2-field flex flex-col gap-1.5"><span className="text-[length:var(--u5-fs-sm)] font-medium">{label}</span><input className="u5-input" type={type} autoComplete="off" value={value} onChange={e=>onChange(e.target.value)}/>{help&&<span className={"text-[length:var(--u5-fs-xs)] "+tertiary}>{help}</span>}</label>}
-function SelectField({label,value,onChange,options}:{label:string;value:string;onChange:(v:string)=>void;options:{value:string;label:string}[]}){return <div className="ji2-field flex flex-col gap-1.5"><span className="text-[length:var(--u5-fs-sm)] font-medium">{label}</span><UniFiSelect value={value} onChange={onChange} options={options} ariaLabel={label}/></div>}
+function SelectField({label,value,onChange,options,help,full}:{label:string;value:string;onChange:(v:string)=>void;options:{value:string;label:string}[];help?:string;full?:boolean}){return <div className="ji2-field flex flex-col gap-1.5"><span className="text-[length:var(--u5-fs-sm)] font-medium">{label}</span><UniFiSelect value={value} onChange={onChange} options={options} ariaLabel={label} className={full?"w-full":""}/>{help&&<span className={"text-[length:var(--u5-fs-xs)] "+tertiary}>{help}</span>}</div>}
 function Save({onSave,onCancel,busy,label="保存设置"}:{onSave:()=>void;onCancel:()=>void;busy:boolean;label?:string}){return <div className="flex items-center justify-end gap-2 pt-1"><B onClick={onCancel} disabled={busy}>取消</B><B primary onClick={onSave} disabled={busy}>{busy?"处理中…":label}</B></div>}
 function isIP(s:string){const x=s.split(".");return x.length===4&&x.every(y=>/^\d{1,3}$/.test(y)&&+y<=255)}
 function validCIDR(s:string){const [ip,prefix,...rest]=s.split("/");return rest.length===0&&isIP(ip)&&/^\d+$/.test(prefix??"")&&+prefix>=1&&+prefix<=30}
@@ -133,18 +133,24 @@ function TunnelStats({t}:{t:TunnelStatus}){
   </div>
  </section>
 }
+function normServer(raw:string){const s=raw.trim().replace(/：/g,":").replace(/［/g,"[").replace(/］/g,"]");if(/^(?:\[[^\]]+\]|[A-Za-z0-9.-]+):\d+$/.test(s))return s;const i=s.lastIndexOf(":");if(i>0&&/^\d+$/.test(s.slice(i+1))&&s.slice(0,i).includes(":"))return "["+s.slice(0,i)+"]"+s.slice(i);return s}
 function TunForm({p,value}:{p:Props;value:TunnelPayload}){
- const initial=()=>({server:value.server??"",key:"",tun:value.tun??"",addr:value.addr??"",mtu:String(value.mtu??""),mark:value.mark??"",lan:value.lan??""});
+ const initial=()=>({server:value.server??"",key:"",tun:value.tun??"mtun0",addr:value.addr??"",mtu:String(value.mtu??""),mark:value.mark??"",lan:value.lan??""});
  const [v,S]=useState(initial),[show,SS]=useState(false);
  const set=(k:keyof typeof v,x:string)=>S(old=>({...old,[k]:x}));
+ const uniq=(xs:string[])=>Array.from(new Set(xs.filter(Boolean)));
+ const mtuOpts=uniq(["1360","1280","1380","1400",v.mtu]).map(x=>({value:x,label:x==="1360"?"1360（推荐）":x==="1280"?"1280（最保守）":x==="1400"?"1400（上限）":x}));
+ const addrOpts=uniq(["10.8.0.1/24",v.addr]).map(x=>({value:x,label:x==="10.8.0.1/24"?"10.8.0.1/24（默认）":x+"（当前配置）"}));
+ const markOpts=uniq(["0x66",v.mark]).map(x=>({value:x,label:x==="0x66"?"0x66（默认）":x+"（当前配置）"}));
+ const lanOpts=uniq([...(value.interfaces??[]).filter(x=>x!==v.tun),"br-lan",v.lan]).map(x=>({value:x,label:x===value.lan?x+"（当前）":x}));
  const gen=()=>p.perform(async()=>{const a=await p.api.tunnelAction("genkey");if(a.key){S(old=>({...old,key:a.key??""}));SS(true);return {ok:true,message:"已生成新密钥；保存配置前不会应用。"}}return a});
- const save=()=>{let keyOK=!v.key;try{if(v.key)keyOK=atob(v.key).length===32}catch{}const server=v.server.match(/^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+):(\d{1,5})$/);if(!server||+server[1]<1||+server[1]>65535||!keyOK||!validIface(v.tun)||!validIface(v.lan)||!validCIDR(v.addr)||!validMark(v.mark)||!Number.isInteger(+v.mtu)||+v.mtu<576||+v.mtu>1400){p.notice("请检查服务器 host:port、共享密钥、TUN/LAN 接口名、IPv4 CIDR、路由标记和 MTU 576–1400。");return}p.ask("保存 MTUN 配置","保存将应用配置并重启隧道，可能中断当前转发。",()=>p.perform(()=>p.api.saveTunnel({...v,mtu:+v.mtu}),()=>{S(old=>({...old,key:""}));SS(false);p.refresh()}))};
+ const save=()=>{let keyOK=!v.key;try{if(v.key)keyOK=atob(v.key).length===32}catch{}const server=normServer(v.server);const m=server.match(/^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.-]+):(\d{1,5})$/);if(!m||+m[1]<1||+m[1]>65535||!keyOK||!validIface(v.tun)||!validIface(v.lan)||!validCIDR(v.addr)||!validMark(v.mark)||!Number.isInteger(+v.mtu)||+v.mtu<576||+v.mtu>1400){p.notice("请检查服务器地址（host:端口 或 [IPv6]:端口）与新共享密钥。");return}if(server!==v.server)S(old=>({...old,server}));p.ask("保存 MTUN 配置","保存将应用配置并重启隧道，可能中断当前转发。",()=>p.perform(()=>p.api.saveTunnel({...v,server,mtu:+v.mtu}),()=>{S(old=>({...old,key:""}));SS(false);p.refresh()}))};
  return <section className="u5-m-card flex flex-col gap-4 p-4 md:p-5">
-  <div><h2 className={title}>隧道参数</h2><p className={"mt-1 text-[length:var(--u5-fs-xs)] "+tertiary}>远端地址、接口配置及策略标记；留空密钥保留现有值</p></div>
+  <div><h2 className={title}>隧道参数</h2><p className={"mt-1 text-[length:var(--u5-fs-xs)] "+tertiary}>接口、地址、MTU、标记与 LAN 接口由设备自动识别或下拉选择，避免手填出错；服务器地址与密钥按服务端提供填写</p></div>
   <div className="flex flex-col gap-4">
-   <FormBlock name="远端连接" desc="服务器地址与预共享密钥">
+   <FormBlock name="远端连接" desc="服务器地址与预共享密钥（唯一需要手动填写的连接凭据）">
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-     <Field label="服务器地址" value={v.server} onChange={x=>set("server",x)}/>
+     <Field label="服务器地址" value={v.server} onChange={x=>set("server",x)} help="支持 域名:端口 或 [IPv6]:端口；裸 IPv6 会在保存时自动补全方括号"/>
      <Field label="新共享密钥" value={v.key} type={show?"text":"password"} onChange={x=>set("key",x)} help="Base64 编码 32 字节；留空不修改"/>
     </div>
     <div className="flex flex-wrap items-center gap-2">
@@ -152,17 +158,17 @@ function TunForm({p,value}:{p:Props;value:TunnelPayload}){
      <button type="button" className={"inline-flex items-center gap-1 px-2 text-[length:var(--u5-fs-sm)] "+tertiary} onClick={()=>SS(x=>!x)}>{show?<IconEyeOff size={14}/>:<IconEye size={14}/>} {show?"隐藏新密钥":"显示新密钥"}</button>
     </div>
    </FormBlock>
-   <FormBlock name="隧道接口" desc="TUN 虚拟接口、地址与 MTU">
+   <FormBlock name="隧道接口" desc="TUN 接口自动识别；地址与 MTU 使用下拉预设">
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-     <Field label="TUN 接口" value={v.tun} onChange={x=>set("tun",x)}/>
-     <Field label="TUN 地址" value={v.addr} onChange={x=>set("addr",x)}/>
-     <Field label="MTU" value={v.mtu} onChange={x=>set("mtu",x)}/>
+     <div className="ji2-field flex flex-col gap-1.5"><span className="text-[length:var(--u5-fs-sm)] font-medium">TUN 接口</span><div className="u5-mono flex h-[var(--u5-ctrl-h)] items-center rounded-[var(--u5-r-ctrl)] border border-[var(--u5-border)] bg-[var(--u5-subtle)] px-2.5 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{v.tun}</div><span className={"text-[length:var(--u5-fs-xs)] "+tertiary}>由隧道服务自动创建，无需修改</span></div>
+     <SelectField full label="TUN 地址" value={v.addr} onChange={x=>set("addr",x)} options={addrOpts} help="需与 VPS 端 ADDR 同网段，通常保持当前值"/>
+     <SelectField full label="MTU" value={v.mtu} onChange={x=>set("mtu",x)} options={mtuOpts} help="1360 适用于绝大多数 IPv6 链路"/>
     </div>
    </FormBlock>
-   <FormBlock name="策略路由" desc="策略标记与局域网侧接口">
+   <FormBlock name="策略路由" desc="路由标记与局域网侧接口，从预设或设备接口中选择">
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-     <Field label="路由标记" value={v.mark} onChange={x=>set("mark",x)}/>
-     <Field label="LAN 接口名" value={v.lan} onChange={x=>set("lan",x)}/>
+     <SelectField full label="路由标记" value={v.mark} onChange={x=>set("mark",x)} options={markOpts} help="区分隧道自身流量与转发流量，保持默认即可"/>
+     <SelectField full label="LAN 接口名" value={v.lan} onChange={x=>set("lan",x)} options={lanOpts} help={value.interfaces?.length?"自动读取设备网络接口（共 "+value.interfaces.length+" 个），默认 br-lan":"未读取到接口列表，保留默认 br-lan"}/>
     </div>
    </FormBlock>
    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--u5-hairline)] pt-4">

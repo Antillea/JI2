@@ -637,11 +637,16 @@ func TestWebNetworkSave(t *testing.T) {
 func TestWebClientsAndLogs(t *testing.T) {
 	a, _, _ := newTestWebApp(t)
 	leases := "1797742271 10:ff:e0:7a:f2:d4 192.168.77.183 DESKTOP-A 01:10:ff:e0:7a:f2:d4\n" +
-		"1797742272 aa:bb:cc:dd:ee:ff 192.168.77.120 * *\n"
+		"1797742272 aa:bb:cc:dd:ee:ff 192.168.77.120 * *\n" +
+		"1797742273 bb:bb:cc:dd:ee:ff 192.168.2.99 STRAY *\n"
 	arp := "IP address       HW type     Flags       HW address            Mask     Device\n" +
 		"192.168.77.183   0x1         0x2         10:ff:e0:7a:f2:d4     *        br-lan\n" +
 		"192.168.77.120   0x1         0x0         aa:bb:cc:dd:ee:ff     *        br-lan\n" +
-		"192.168.77.50    0x1         0x2         11:22:33:44:55:66     *        br-lan\n"
+		"192.168.77.50    0x1         0x2         11:22:33:44:55:66     *        br-lan\n" +
+		"192.168.2.1      0x1         0x2         e0:ef:02:55:53:4c     *        eth0.2\n" +
+		"192.168.2.179    0x1         0x2         32:45:ac:9f:bc:ed     *        eth0.2\n" +
+		"192.168.2.187    0x1         0x2         9c:b6:d0:06:86:13     *        eth0.2\n" +
+		"10.0.0.9         0x1         0x2         22:33:44:55:66:77     *        br-lan\n"
 	if err := os.WriteFile(a.leasesPath, []byte(leases), 0o600); err != nil {
 		t.Fatal(err)
 	}

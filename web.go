@@ -1998,12 +1998,42 @@ type clientRow struct {
 	Iface    string `json:"iface"`
 }
 
-func (a *webApp) readClients() []clientRow {
+// lanClientScope 返回 LAN 接口名与 LAN IPv4 网段（来自 UCI）。
+// /proc/net/arp 是全机邻居表，WAN 口（如 eth0.2）上的上级网络设备不能被当作局域网终端。
+func (a *webApp) lanClientScope(ctx context.Context) (string, *net.IPNet) {
+	dev := strings.TrimSpace(a.uciGet(ctx, "network.lan.device"))
+	if dev == "" {
+		dev = "br-lan"
+	}
+	ip := net.ParseIP(strings.TrimSpace(a.uciGet(ctx, "network.lan.ipaddr"))).To4()
+	maskIP := net.ParseIP(strings.TrimSpace(a.uciGet(ctx, "network.lan.netmask"))).To4()
+	if ip == nil || maskIP == nil {
+		return dev, nil
+	}
+	mask := net.IPMask(maskIP)
+	if ones, bits := mask.Size(); bits != 32 || ones == 0 {
+		return dev, nil
+	}
+	return dev, &net.IPNet{IP: ip.Mask(mask), Mask: mask}
+}
+
+func (a *webApp) readClients(ctx context.Context) []clientRow {
+	lanDev, lanNet := a.lanClientScope(ctx)
+	inLAN := func(ip string) bool {
+		if lanNet == nil {
+			return true
+		}
+		parsed := net.ParseIP(ip).To4()
+		return parsed != nil && lanNet.Contains(parsed)
+	}
 	leases := map[string]*clientRow{}
 	if raw, err := os.ReadFile(a.leasesPath); err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
 			f := strings.Fields(line)
 			if len(f) < 4 {
+				continue
+			}
+			if !inLAN(f[2]) {
 				continue
 			}
 			exp, _ := strconv.ParseInt(f[0], 10, 64)
@@ -2030,6 +2060,9 @@ func (a *webApp) readClients() []clientRow {
 				continue
 			}
 			ip, mac, flags, dev := f[0], strings.ToLower(f[3]), f[2], f[5]
+			if dev != lanDev || !inLAN(ip) {
+				continue
+			}
 			online := flags != "0x0"
 			if r, ok := rows[ip]; ok {
 				r.Online = online
@@ -2057,7 +2090,7 @@ func (a *webApp) readClients() []clientRow {
 }
 
 func (a *webApp) handleClients(w *webResp, r *webReq) {
-	writeJSON(w, statusOK, map[string]any{"clients": a.readClients()})
+	writeJSON(w, statusOK, map[string]any{"clients": a.readClients(r.Context())})
 }
 
 func (a *webApp) handleLogs(w *webResp, r *webReq) {

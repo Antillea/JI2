@@ -187,10 +187,6 @@ export function JI2Shell({
           </nav>
         </div>
 
-        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 text-[length:var(--u5-fs-base)] font-medium tracking-tight text-[var(--u5-ink-3)]">
-          {preview?"JI2 · 离线预览":"JI2 · 网关控制台"}
-        </div>
-
         <div className="flex shrink-0 items-center gap-1.5 pr-3">
           {preview&&<span className="mr-1 hidden text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)] sm:inline">示例数据</span>}
           <button type="button" onClick={onSearchGo} title="搜索页面" aria-label="搜索页面" className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--u5-ink-2)] transition-colors hover:bg-[var(--u5-hover)]"><IconSearch size={16} /></button>

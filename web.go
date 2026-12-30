@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	crypt "github.com/sergeymakinen/go-crypt"
 	_ "github.com/sergeymakinen/go-crypt/md5"
@@ -891,6 +892,7 @@ func validateTunInput(in tunInput, cur tunConf) (tunConf, error) {
 
 type webSysStatus struct {
 	Hostname      string  `json:"hostname"`
+	Title         string  `json:"title"`
 	Model         string  `json:"model"`
 	Release       string  `json:"release"`
 	Kernel        string  `json:"kernel"`
@@ -1355,9 +1357,78 @@ func readUDPStats() webUDPStats {
 	return u
 }
 
+const (
+	brandTitleUCIKey   = "system.@system[0].ji2_title"
+	defaultBrandTitle  = "JI2"
+	maxBrandTitleRunes = 16
+)
+
+// normalizeBrandTitle collapses whitespace so the value fits the single-line
+// header. An empty result means "fall back to the default brand".
+func normalizeBrandTitle(raw string) (string, error) {
+	title := strings.Join(strings.Fields(raw), " ")
+	if utf8.RuneCountInString(title) > maxBrandTitleRunes {
+		return "", fmt.Errorf("控制台名称最多 %d 个字符", maxBrandTitleRunes)
+	}
+	return title, nil
+}
+
+func (a *webApp) brandTitle(ctx context.Context) string {
+	title := strings.Join(strings.Fields(a.uciGet(ctx, brandTitleUCIKey)), " ")
+	if title == "" {
+		return defaultBrandTitle
+	}
+	if r := []rune(title); len(r) > maxBrandTitleRunes {
+		title = string(r[:maxBrandTitleRunes])
+	}
+	return title
+}
+
+func (a *webApp) handleBrandGet(w *webResp, r *webReq) {
+	if !a.clientAllowed(r.RemoteAddr) {
+		writeErr(w, statusForbidden, "仅允许从局域网访问")
+		return
+	}
+	writeJSON(w, statusOK, map[string]any{"title": a.brandTitle(r.Context())})
+}
+
+func (a *webApp) handleBrandSave(w *webResp, r *webReq) {
+	var in struct {
+		Title string `json:"title"`
+	}
+	if err := readJSONBody(w, r, &in); err != nil {
+		writeErr(w, statusBadRequest, err.Error())
+		return
+	}
+	title, err := normalizeBrandTitle(in.Title)
+	if err != nil {
+		writeErr(w, statusBadRequest, err.Error())
+		return
+	}
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	ctx := r.Context()
+	if title == "" {
+		_, _ = a.run(ctx, "uci", "-q", "delete", brandTitleUCIKey)
+	} else if err := a.uciSet(ctx, brandTitleUCIKey, title); err != nil {
+		writeErr(w, statusInternalServerError, "保存控制台名称失败："+err.Error())
+		return
+	}
+	if _, err := a.run(ctx, "uci", "commit", "system"); err != nil {
+		writeErr(w, statusInternalServerError, "提交配置失败："+err.Error())
+		return
+	}
+	a.cache.clear()
+	if title == "" {
+		title = defaultBrandTitle
+	}
+	writeJSON(w, statusOK, map[string]any{"ok": true, "title": title, "message": "控制台名称已保存"})
+}
+
 func (a *webApp) buildStatus(ctx context.Context) webStatus {
 	var ws webStatus
 	ws.System = a.readSysStatus()
+	ws.System.Title = a.brandTitle(ctx)
 
 	ws.Network.LANIP = a.uciGet(ctx, "network.lan.ipaddr")
 	ws.Network.LANNetmask = a.uciGet(ctx, "network.lan.netmask")
@@ -2145,6 +2216,7 @@ func (a *webApp) routes() webHandler {
 	mux.handle("GET", "/api/auth", a.handleAuth)
 	mux.handle("POST", "/api/login", a.handleLogin)
 	mux.handle("POST", "/api/logout", a.guard(a.handleLogout))
+	mux.handle("GET", "/api/brand", a.handleBrandGet)
 	mux.handle("GET", "/api/status", a.guard(a.handleStatus))
 	mux.handle("GET", "/api/rates", a.guard(a.handleRates))
 	mux.handle("GET", "/api/tunnel", a.guard(a.handleTunnelGet))
@@ -2156,6 +2228,7 @@ func (a *webApp) routes() webHandler {
 	mux.handle("POST", "/api/wireless", a.guard(a.handleWirelessSave))
 	mux.handle("GET", "/api/clients", a.guard(a.handleClients))
 	mux.handle("GET", "/api/logs", a.guard(a.handleLogs))
+	mux.handle("POST", "/api/system/brand", a.guard(a.handleBrandSave))
 	mux.handle("POST", "/api/system/password", a.guard(a.handlePassword))
 	mux.handle("POST", "/api/system/action", a.guard(a.handleSystemAction))
 	return mux.Serve

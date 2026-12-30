@@ -23,6 +23,7 @@ export class JI2Api implements Api{
  async auth(signal?:AbortSignal){const r=await this.request<{authed:boolean;csrf?:string}>("/api/auth",{signal,auth:false});this.#csrf=r.authed&&typeof r.csrf==="string"?r.csrf:"";if(r.authed&&!this.#csrf)throw new ApiError("设备未返回会话验证凭据",401);return {authed:!!r.authed}}
  async login(password:string){const r=await this.request<{ok?:boolean;csrf?:string}>("/api/login",{body:{password},auth:false});if(!r.ok||typeof r.csrf!=="string"||!r.csrf)throw new ApiError("登录未确认",401);this.#csrf=r.csrf;return {ok:true}}
  async logout(){const r=await this.request<WriteReply>("/api/logout",{body:{}});if(r.ok!==false)this.#csrf="";return r}
+ brand(signal?:AbortSignal){return this.request<{title?:string}>("/api/brand",{signal,auth:false})}
  status(signal?:AbortSignal){return this.request<StatusPayload>("/api/status",{signal})}
  rates(since:number,signal?:AbortSignal){const q=Number.isFinite(since)&&since>0?"?since="+Math.floor(since):"";return this.request<RatesPayload>("/api/rates"+q,{signal})}
  clients(signal?:AbortSignal){return this.request<{clients?:Client[]}>("/api/clients",{signal})}
@@ -36,5 +37,6 @@ export class JI2Api implements Api{
  tunnelAction(action:TunnelAction){return this.request<WriteReply>("/api/tunnel/action",{body:{action},timeout:action==="test"?35000:30000})}
  systemAction(action:SystemAction){return this.request<WriteReply>("/api/system/action",{body:{action},timeout:40000})}
  changePassword(old:string,password:string){return this.request<WriteReply>("/api/system/password",{body:{old,new:password},timeout:30000})}
+ saveBrand(title:string){return this.request<WriteReply>("/api/system/brand",{body:{title},timeout:30000})}
 }
 

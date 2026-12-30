@@ -1,5 +1,5 @@
 /** JI2 public wire types used by the view. Adapter and mock live outside the component tree. */
-export type SystemStatus={hostname?:string;model?:string;release?:string;kernel?:string;arch?:string;uptime_sec?:number;time?:string;cpu_pct?:number;cpu_user_pct?:number;cpu_sys_pct?:number;cpu_softirq_pct?:number;cpu_irq_pct?:number;cpu_iowait_pct?:number;cpu_cores?:number;load1?:number;load5?:number;load15?:number;mem_total_kb?:number;mem_used_kb?:number;mem_avail_kb?:number;flash_total_kb?:number;flash_used_kb?:number;flash_avail_kb?:number};
+export type SystemStatus={title?:string;hostname?:string;model?:string;release?:string;kernel?:string;arch?:string;uptime_sec?:number;time?:string;cpu_pct?:number;cpu_user_pct?:number;cpu_sys_pct?:number;cpu_softirq_pct?:number;cpu_irq_pct?:number;cpu_iowait_pct?:number;cpu_cores?:number;load1?:number;load5?:number;load15?:number;mem_total_kb?:number;mem_used_kb?:number;mem_avail_kb?:number;flash_total_kb?:number;flash_used_kb?:number;flash_avail_kb?:number};
 export type Wan={proto?:string;device?:string;up?:boolean;ipv4?:string[];ipv6?:string[];gateway?:string;gateway6?:string;dns?:string[]};
 export type NetworkStatus={lan_ip?:string;lan_netmask?:string;lan_device?:string;lan_mac?:string;wan?:Wan;wan6?:Wan;default_v4?:string;default_v6?:string};
 export type Proc={present?:boolean;role?:string;pid?:number;uptime_sec?:number;tx_packets?:number;tx_errors?:number;keepalive_tx?:number;rx_packets?:number;rx_replay?:number;rx_auth_fail?:number;rx_no_session?:number;rx_bad?:number;tun_write_err?:number;handshake_ok?:number;handshake_timeout?:number;updated?:number|string};
@@ -15,7 +15,7 @@ export type TunnelForm={server:string;key:string;tun:string;addr:string;mtu:numb
 export type TunnelPayload=Partial<TunnelForm>&{configured?:boolean;running?:boolean;status?:TunnelStatus;interfaces?:string[]};
 export type Client={hostname?:string;ip?:string;mac?:string;online?:boolean;expires?:number;iface?:string};
 export type LogsPayload={lines?:string[];total?:number;shown?:number};
-export type WriteReply={ok?:boolean;message?:string;output?:string;lan_changed?:boolean;restarted?:boolean;reloaded?:boolean;key?:string;error?:string;server_ip?:string;route?:string;policy_ok?:boolean;egress_ip?:string;egress_direct?:boolean};
+export type WriteReply={ok?:boolean;message?:string;title?:string;output?:string;lan_changed?:boolean;restarted?:boolean;reloaded?:boolean;key?:string;error?:string;server_ip?:string;route?:string;policy_ok?:boolean;egress_ip?:string;egress_direct?:boolean};
 export type TunnelAction="genkey"|"test"|"start"|"restart"|"stop"|"netup";
 export type SystemAction="reboot"|"restart_wan"|"reload_firewall"|"restart_dnsmasq"|"reload_network"|"restart_mtun";
 export type RatePoint={at:number;up:number;down:number};
@@ -24,6 +24,7 @@ export interface Api {
  auth(signal?:AbortSignal):Promise<{authed:boolean;csrf?:string}>;
  login(password:string):Promise<{ok?:boolean;csrf?:string}>;
  logout():Promise<WriteReply|void>;
+ brand(signal?:AbortSignal):Promise<{title?:string}>;
  status(signal?:AbortSignal):Promise<StatusPayload>;
  rates(since:number,signal?:AbortSignal):Promise<RatesPayload>;
  clients(signal?:AbortSignal):Promise<{clients?:Client[]}>;
@@ -37,5 +38,6 @@ export interface Api {
  tunnelAction(action:TunnelAction):Promise<WriteReply>;
  systemAction(action:SystemAction):Promise<WriteReply>;
  changePassword(old:string,password:string):Promise<WriteReply>;
+ saveBrand(title:string):Promise<WriteReply>;
 }
 

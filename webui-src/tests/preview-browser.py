@@ -38,6 +38,7 @@ with sync_playwright() as p:
  d.get_by_role('button',name='系统日志',exact=True).click();d.get_by_text('本地 logread · 搜索在现有接口执行').wait_for();d.locator('.ji2-log-row').first.wait_for();shot(d,"JI2-正式精简版-系统日志.png")
  d.get_by_placeholder('搜索日志').fill('dnsmasq');d.wait_for_timeout(400);assert d.locator('.ji2-log-row').count()==3
  d.get_by_role('button',name='网关设置',exact=True).click();d.get_by_text('当前 root 用户；不会持久保存输入内容').wait_for();shot(d,"JI2-正式精简版-系统设置.png")
+ d.get_by_label('控制台名称').fill('客厅网关');d.get_by_role('button',name='保存名称').click();d.get_by_text('模拟：控制台名称已保存',exact=True).wait_for();assert d.locator('.u5-topbar').inner_text().split('\n')[0]=='客厅网关'
  m=b.new_context(viewport={'width':412,'height':892},device_scale_factor=1,is_mobile=True,has_touch=True,locale='zh-CN')
  m.route('http://**/*',lambda r:r.abort());m.route('https://**/*',lambda r:r.abort());pg=m.new_page();audit(pg);pg.goto(uri);pg.get_by_text('MTUN 实时吞吐',exact=True).wait_for();pg.locator('.u5-m-dock-pill').wait_for();pg.wait_for_timeout(250);pg.screenshot(path=str(base/"JI2-正式精简版-移动总览.png"));assert pg.evaluate('document.documentElement.scrollWidth===innerWidth')
  pg.get_by_role('tab',name='网络终端').click();pg.get_by_placeholder('搜索设备、IP 或 MAC').wait_for();assert pg.evaluate('document.documentElement.scrollWidth===innerWidth')

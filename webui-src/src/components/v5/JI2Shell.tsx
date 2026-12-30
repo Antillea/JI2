@@ -29,6 +29,7 @@ export interface TopTabItem {
 
 interface UniFiShellProps {
   preview?: boolean;
+  brand?: string;
   activeModule: V5Module;
   onSelectModule: (mod: V5Module) => void;
   tabs: TopTabItem[];
@@ -76,6 +77,7 @@ function HalfMoonIcon({ size = 15 }: { size?: number }) {
 
 export function JI2Shell({
   preview = false,
+  brand = "JI2",
   activeModule,
   onSelectModule,
   tabs,
@@ -169,7 +171,7 @@ export function JI2Shell({
             title={tr("点击刷新页面")}
             aria-label={tr("刷新页面")}
           >
-            <span className="text-[15px] font-semibold tracking-[-.09em] text-[var(--u5-ink-2)]">JI2</span>
+            <span className="max-w-[12rem] truncate text-[15px] font-semibold tracking-[-.09em] text-[var(--u5-ink-2)]">{brand}</span>
           </button>
 
           <nav className="flex items-center gap-5 pl-4" aria-label={tr("模块页面")}>

@@ -6,7 +6,7 @@ import json,mimetypes,time
 base=Path(__file__).resolve().parents[1]   # webui-src
 web=base.parent/'webui'                    # repo webui (production assets)
 csrf='test-csrf-token';secret='FIXTURE-DEMO-DO-NOT-DISPLAY'
-state={'auth':False,'expired':False,'rx':10000000,'tx':3000000,'rates':0};calls=[];bad=[];errors=[];violations=[]
+state={'auth':False,'expired':False,'rx':10000000,'tx':3000000,'rates':0};calls=[];bad=[];errors=[];violations=[];brand={'title':'JI2'}
 net={'hostname':'router','lan_ip':'192.0.2.1','lan_netmask':'255.255.255.0','dhcp_start':100,'dhcp_limit':100,'dns_servers':['192.0.2.53'],'lan_device':'br-lan','wan':{'up':True,'ipv4':['203.0.113.15'],'gateway':'203.0.113.1','dns':['192.0.2.53'],'proto':'dhcp'},'wan6':{'up':False,'ipv6':[]}}
 radio={'supported':True,'radios':[{'device':'radio0','band':'2g','enabled':True,'ssid':'Auth-test-fixture','key':secret,'channel':'6','htmode':'HT20','txpower':'auto','encryption':'psk2+ccmp'}]}
 tunnel={'server':'198.51.100.44:4000','key':secret,'tun':'mtun0','addr':'10.8.0.2/30','mtu':1380,'mark':'0x66','lan':'br-lan','configured':True,'running':True}
@@ -24,6 +24,7 @@ def handler(route):
  body=req.post_data_json if req.method=='POST' else None
  calls.append((req.method,u.path,body,req.headers.get('x-csrf-token')))
  def send(x,status=200,h=None):route.fulfill(status=status,content_type='application/json',headers=h or {},body=json.dumps(x))
+ if u.path=='/api/brand':send({'title':brand['title']});return
  if u.path=='/api/auth':send({'authed':state['auth'],'csrf':csrf} if state['auth'] else {'authed':False});return
  if u.path=='/api/login':
   assert req.method=='POST' and body=={'password':'preview-test-only'}
@@ -42,6 +43,9 @@ def handler(route):
   if u.path=='/api/tunnel/action':
    if body['action']=='test':send({'server_ip':'198.51.100.44','route':'via br-lan','egress_ip':'192.0.2.55','egress_direct':True,'policy_ok':False});return
    send({'ok':True,'message':'操作已触发'});return
+  if u.path=='/api/system/brand':
+   assert body['title']=='Home Gateway' and len(body['title'])<=16
+   brand['title']=body['title'];send({'ok':True,'title':brand['title'],'message':'控制台名称已保存'});return
   if u.path=='/api/system/password':send({'ok':True,'message':'密码已更新'});return
   if u.path=='/api/system/action':send({'ok':True,'message':'操作已触发'});return
   if u.path=='/api/logout':state['auth']=False;send({'ok':True});return
@@ -51,7 +55,7 @@ def handler(route):
   send({'points':pts,'now':now,'step_ms':1000});return
  if u.path=='/api/status':
   state['rx']+=2500000;state['tx']+=500000
-  send({'system':{'hostname':'router','model':'TUN test fixture','arch':'mips','release':'JI2','cpu_pct':8.1,'mem_used_kb':24576,'mem_total_kb':131072,'uptime_sec':1234,'flash_total_kb':7000,'flash_used_kb':4000,'cpu_cores':1},'network':net,'tunnel':tun()});return
+  send({'system':{'title':brand['title'],'hostname':'router','model':'TUN test fixture','arch':'mips','release':'JI2','cpu_pct':8.1,'mem_used_kb':24576,'mem_total_kb':131072,'uptime_sec':1234,'flash_total_kb':7000,'flash_used_kb':4000,'cpu_cores':1},'network':net,'tunnel':tun()});return
  if u.path=='/api/clients':send({'clients':[{'hostname':'fixture-device','ip':'192.0.2.2','mac':'02:00:00:00:00:01','online':True,'iface':'br-lan','expires':int(time.time())+200}]});return
  if u.path=='/api/network':send(net);return
  if u.path=='/api/wireless':send(radio);return
@@ -75,6 +79,12 @@ with sync_playwright() as p:
  page.get_by_role('button',name='保存配置').click();page.get_by_role('button',name='确认',exact=True).click();page.get_by_text('配置已保存，但 MTUN 未确认重启；请核实服务状态。',exact=True).wait_for()
  page.get_by_role('button',name='检查连接').click();page.get_by_role('button',name='确认',exact=True).click();page.get_by_text('警告：出口为直连，未通过隧道。',exact=True).wait_for()
  assert secret not in page.content()
+ page.get_by_role('button',name='网关设置',exact=True).click();page.get_by_text('当前 root 用户；不会持久保存输入内容').wait_for()
+ assert page.locator('.u5-topbar').inner_text().split('\n')[0]=='JI2'
+ assert page.get_by_label('控制台名称').input_value()=='JI2'
+ page.get_by_label('控制台名称').fill('  Home   Gateway ');page.get_by_role('button',name='保存名称').click();page.get_by_text('控制台名称已保存',exact=True).wait_for()
+ assert page.locator('.u5-topbar').inner_text().split('\n')[0]=='Home Gateway'
+ assert ('POST','/api/system/brand') in [(a,b) for a,b,_,_ in calls]
  # Session expiration on the next guarded lookup.
  state['expired']=True;page.get_by_role('button',name='网络终端',exact=True).click();page.get_by_text('登录已过期，请重新登录。',exact=True).wait_for()
  print('production calls',[(a,b) for a,b,_,_ in calls],flush=True)

@@ -941,3 +941,68 @@ func TestWebWirelessGetAndSave(t *testing.T) {
 		t.Fatalf("no-op save reloaded wifi (%d -> %d)", reloads, got)
 	}
 }
+
+func TestWebBrandTitle(t *testing.T) {
+	a, fs, _ := newTestWebApp(t)
+	wc := newWebClient(t, a.routes())
+
+	// Public read before login: defaults to JI2.
+	code, m := wc.do("GET", "/api/brand", nil, false)
+	if code != http.StatusOK || m["title"] != "JI2" {
+		t.Fatalf("default brand: %d %v", code, m)
+	}
+
+	// Saving requires an authenticated session with CSRF.
+	if code, _ := wc.do("POST", "/api/system/brand", map[string]any{"title": "Home"}, false); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated brand save: %d", code)
+	}
+	wc.login("admin")
+	if code, _ := wc.do("POST", "/api/system/brand", map[string]any{"title": "Home"}, false); code != http.StatusForbidden {
+		t.Fatalf("missing csrf: %d", code)
+	}
+	long := strings.Repeat("名", maxBrandTitleRunes+1)
+	if code, m := wc.do("POST", "/api/system/brand", map[string]any{"title": long}, true); code != http.StatusBadRequest {
+		t.Fatalf("long title accepted: %d %v", code, m)
+	}
+	fs.mu.Lock()
+	_, touched := fs.uci[brandTitleUCIKey]
+	fs.mu.Unlock()
+	if touched {
+		t.Fatalf("invalid save modified uci: %v", fs.uci)
+	}
+
+	// Whitespace is collapsed and the value is persisted through UCI.
+	code, m = wc.do("POST", "/api/system/brand", map[string]any{"title": "  Home   Gateway\n"}, true)
+	if code != http.StatusOK || m["ok"] != true || m["title"] != "Home Gateway" {
+		t.Fatalf("save brand: %d %v", code, m)
+	}
+	fs.mu.Lock()
+	got := fs.uci[brandTitleUCIKey]
+	fs.mu.Unlock()
+	if got != "Home Gateway" || !fs.hasCall("uci commit system") {
+		t.Fatalf("uci brand=%q calls=%v", got, fs.calls)
+	}
+	if code, m = wc.do("GET", "/api/brand", nil, false); code != http.StatusOK || m["title"] != "Home Gateway" {
+		t.Fatalf("get brand after save: %d %v", code, m)
+	}
+	code, m = wc.do("GET", "/api/status", nil, false)
+	sys, _ := m["system"].(map[string]any)
+	if code != http.StatusOK || sys["title"] != "Home Gateway" {
+		t.Fatalf("status brand: %d %v", code, m)
+	}
+
+	// An empty value resets to the default brand.
+	code, m = wc.do("POST", "/api/system/brand", map[string]any{"title": "   "}, true)
+	if code != http.StatusOK || m["title"] != "JI2" {
+		t.Fatalf("reset brand: %d %v", code, m)
+	}
+	fs.mu.Lock()
+	_, still := fs.uci[brandTitleUCIKey]
+	fs.mu.Unlock()
+	if still {
+		t.Fatalf("reset did not delete uci option")
+	}
+	if code, m = wc.do("GET", "/api/brand", nil, false); code != http.StatusOK || m["title"] != "JI2" {
+		t.Fatalf("brand after reset: %d %v", code, m)
+	}
+}

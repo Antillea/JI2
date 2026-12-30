@@ -6,7 +6,7 @@ import json,mimetypes,time
 base=Path(__file__).resolve().parents[1]   # webui-src
 web=base.parent/'webui'                    # repo webui (production assets)
 csrf='test-csrf-token';secret='FIXTURE-DEMO-DO-NOT-DISPLAY'
-state={'auth':False,'expired':False,'rx':10000000,'tx':3000000};calls=[];bad=[];errors=[];violations=[]
+state={'auth':False,'expired':False,'rx':10000000,'tx':3000000,'rates':0};calls=[];bad=[];errors=[];violations=[]
 net={'hostname':'router','lan_ip':'192.0.2.1','lan_netmask':'255.255.255.0','dhcp_start':100,'dhcp_limit':100,'dns_servers':['192.0.2.53'],'lan_device':'br-lan','wan':{'up':True,'ipv4':['203.0.113.15'],'gateway':'203.0.113.1','dns':['192.0.2.53'],'proto':'dhcp'},'wan6':{'up':False,'ipv6':[]}}
 radio={'supported':True,'radios':[{'device':'radio0','band':'2g','enabled':True,'ssid':'Auth-test-fixture','key':secret,'channel':'6','htmode':'HT20','txpower':'auto','encryption':'psk2+ccmp'}]}
 tunnel={'server':'198.51.100.44:4000','key':secret,'tun':'mtun0','addr':'10.8.0.2/30','mtu':1380,'mark':'0x66','lan':'br-lan','configured':True,'running':True}
@@ -45,6 +45,10 @@ def handler(route):
   if u.path=='/api/system/password':send({'ok':True,'message':'密码已更新'});return
   if u.path=='/api/system/action':send({'ok':True,'message':'操作已触发'});return
   if u.path=='/api/logout':state['auth']=False;send({'ok':True});return
+ if u.path=='/api/rates':
+  state['rates']+=1;now=int(time.time()*1000)
+  pts=[] if state['rates']==1 else [{'at':now-1000,'up':2.0,'down':8.0}]
+  send({'points':pts,'now':now,'step_ms':1000});return
  if u.path=='/api/status':
   state['rx']+=2500000;state['tx']+=500000
   send({'system':{'hostname':'router','model':'TUN test fixture','arch':'mips','release':'JI2','cpu_pct':8.1,'mem_used_kb':24576,'mem_total_kb':131072,'uptime_sec':1234,'flash_total_kb':7000,'flash_used_kb':4000,'cpu_cores':1},'network':net,'tunnel':tun()});return
@@ -73,6 +77,7 @@ with sync_playwright() as p:
  # Session expiration on the next guarded lookup.
  state['expired']=True;page.get_by_role('button',name='网络终端',exact=True).click();page.get_by_text('登录已过期，请重新登录。',exact=True).wait_for()
  print('production calls',[(a,b) for a,b,_,_ in calls],flush=True)
+ assert ('GET','/api/rates') in [(a,b) for a,b,_,_ in calls]
  print('production errors',errors,'bad',bad,'CSP',violations,flush=True)
  assert not errors and not bad and not violations
  assert all(x[3]==csrf for x in calls if x[0]=='POST' and x[1]!='/api/login')

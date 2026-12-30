@@ -19,11 +19,13 @@ export type WriteReply={ok?:boolean;message?:string;output?:string;lan_changed?:
 export type TunnelAction="genkey"|"test"|"start"|"restart"|"stop"|"netup";
 export type SystemAction="reboot"|"restart_wan"|"reload_firewall"|"restart_dnsmasq"|"reload_network"|"restart_mtun";
 export type RatePoint={at:number;up:number;down:number};
+export type RatesPayload={points?:RatePoint[];now?:number;step_ms?:number};
 export interface Api {
  auth(signal?:AbortSignal):Promise<{authed:boolean;csrf?:string}>;
  login(password:string):Promise<{ok?:boolean;csrf?:string}>;
  logout():Promise<WriteReply|void>;
  status(signal?:AbortSignal):Promise<StatusPayload>;
+ rates(since:number,signal?:AbortSignal):Promise<RatesPayload>;
  clients(signal?:AbortSignal):Promise<{clients?:Client[]}>;
  network(signal?:AbortSignal):Promise<NetworkPayload>;
  wireless(signal?:AbortSignal):Promise<WirelessPayload>;

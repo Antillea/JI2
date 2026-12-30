@@ -1,5 +1,5 @@
 /** Offline preview only. This module is imported by preview-entry and never by production-entry. */
-import type {Api,StatusPayload,NetworkForm,NetworkPayload,WirelessPayload,RadioForm,TunnelForm,TunnelPayload,TunnelStatus,Client,LogsPayload,RatePoint,WriteReply,TunnelAction,SystemAction} from "./wire";
+import type {Api,StatusPayload,NetworkForm,NetworkPayload,WirelessPayload,RadioForm,TunnelForm,TunnelPayload,TunnelStatus,Client,LogsPayload,RatePoint,RatesPayload,WriteReply,TunnelAction,SystemAction} from "./wire";
 const fakeClients:Client[]=[
 {hostname:"MacBook-Pro",ip:"192.168.77.106",mac:"02:11:22:33:44:01",online:true,expires:Date.now()/1000+42120,iface:"br-lan"},
 {hostname:"工作电脑",ip:"192.168.77.110",mac:"02:11:22:33:44:02",online:true,expires:Date.now()/1000+40260,iface:"br-lan"},
@@ -25,7 +25,9 @@ function mix(h:number){h^=h>>>16;h=Math.imul(h,2246822507);h^=h>>>13;h=Math.imul
 const rnd=(seed:number,i=0)=>mix(seed^Math.imul(i+1,0x9e3779b1))/4294967296;
 function noise(seed:number,x:number){const i=Math.floor(x),f=x-i,u=f*f*(3-2*f);return rnd(seed,i)*(1-u)+rnd(seed,i+1)*u}
 const base=Date.now();
-export const previewRates:RatePoint[]=Array.from({length:180},(_,i)=>{let burst=0;for(const [c,a,w] of [[8,0.9,3],[23,.8,4],[50,1.3,5],[65,.6,4],[96,1.4,6],[116,.6,3],[136,1,5],[161,.7,3],[174,.5,3]])burst+=a*Math.exp(-(((i-c)/w)**2));return {at:base-(179-i)*5000,down:Math.round((1+10*noise(12,i/7)+22*burst+5*rnd(27,i)+4*noise(17,i/2))*10)/10,up:Math.round((.7+2.4*noise(18,i/4)+1.4*rnd(19,i)+burst)*10)/10}});
+const rateBase=base-899000;
+function rateAt(at:number):RatePoint{const i=Math.max(0,Math.round((at-rateBase)/1000));let burst=0;for(const [c,a,w] of [[40,0.9,15],[115,.8,20],[250,1.3,25],[325,.6,20],[480,1.4,30],[580,.6,15],[680,1,25],[805,.7,15],[870,.5,15]])burst+=a*Math.exp(-(((i-c)/w)**2));return {at,down:Math.round((1+10*noise(12,i/35)+22*burst+5*rnd(27,Math.floor(i/5))+4*noise(17,i/10))*10)/10,up:Math.round((.7+2.4*noise(18,i/20)+1.4*rnd(19,Math.floor(i/5))+burst)*10)/10}}
+export const previewRates:RatePoint[]=Array.from({length:900},(_,i)=>rateAt(rateBase+i*1000));
 const ok=(message:string):WriteReply=>({ok:true,message:"模拟："+message});
 export class MockApi implements Api{
  logged=true;running=true;last=Date.now();rx=1331437568;tx=715128832;
@@ -37,6 +39,7 @@ export class MockApi implements Api{
  async logout(){this.logged=false;return ok("已退出")}
  private tunStatus():TunnelStatus{return {configured:true,running:this.running,pid:this.running?712:0,iface_up:this.running,server:this.t.server,tun:this.t.tun,addr:this.t.addr,mtu:this.t.mtu,mark:this.t.mark,lan:this.t.lan,key_set:true,rx_bytes:this.rx,tx_bytes:this.tx,rx_packets:904321,tx_packets:487228,rx_dropped:3,tx_dropped:1,rx_errors:0,tx_errors:0,proc_cpu_pct:2.3,rss_kb:2420,proc:{present:this.running,role:"client",pid:712,uptime_sec:22500,tx_packets:487228,tx_errors:0,keepalive_tx:156,rx_packets:904321,rx_replay:1,rx_auth_fail:0,rx_no_session:0,rx_bad:2,tun_write_err:0,handshake_ok:1,handshake_timeout:0,updated:Date.now()/1000},udp:{in_datagrams:920030,out_datagrams:496831,in_errors:2,no_ports:1,rcvbuf_errors:0,sndbuf_errors:0,in_csum_errors:0,softnet_dropped:0},policy_ok:this.running,rule_ok:this.running,underlay_ok:this.running,last_log:"15:42 MTUN interface running · 示例"}}
  private net():NetworkPayload{return {...this.n,lan_device:"br-lan",lan_mac:"02:11:22:33:44:99",wan:{proto:"DHCP",device:"wan",up:true,ipv4:["203.0.113.18"],ipv6:[],gateway:"203.0.113.1",dns:this.n.dns_servers},wan6:{up:false,ipv6:[]},default_v4:"default via 203.0.113.1",default_v6:""}}
+ async rates(since=0):Promise<RatesPayload>{const now=Math.floor(Date.now()/1000)*1000;const first=Math.max(0,Math.floor((now-900000-rateBase)/1000));const last=Math.floor((now-rateBase)/1000);const start=since>0?Math.max(first,Math.ceil((since+1-rateBase)/1000)):first;const points:RatePoint[]=[];for(let i=start;i<=last;i++)points.push(rateAt(rateBase+i*1000));return {points,now,step_ms:1000}}
  async status():Promise<StatusPayload>{const now=Date.now(),secs=Math.max(0,(now-this.last)/1000);if(this.running){this.rx+=Math.round((6+3*noise(3,now/7000))*1e6*secs/8);this.tx+=Math.round((1.2+noise(7,now/4000))*1e6*secs/8)}this.last=now;return{system:{hostname:this.n.hostname,model:"HiWiFi HC5761 · MT7620A",release:"OpenWrt · JI2",kernel:"6.6 (示例)",arch:"MIPS",uptime_sec:195480,time:new Date().toISOString(),cpu_pct:18.4,cpu_user_pct:8.2,cpu_sys_pct:7.4,cpu_softirq_pct:2.8,cpu_irq_pct:0,cpu_iowait_pct:0,cpu_cores:1,load1:.18,load5:.22,load15:.16,mem_total_kb:131072,mem_used_kb:39936,mem_avail_kb:91136,flash_total_kb:7066,flash_used_kb:5530,flash_avail_kb:1536},network:this.net(),tunnel:this.tunStatus()}}
  async clients(){return{clients:fakeClients.map(x=>({...x}))}}
  async network(){return this.net()}

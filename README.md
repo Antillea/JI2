@@ -264,10 +264,10 @@ ssh root@192.168.77.1 '
 
 | 页面 | 能做什么 |
 |---|---|
-| 网络概览 | 设备型号与运行时间、WAN IPv4/IPv6、CPU 与内存、LAN 网关、隧道运行状态与累计流量、**MTUN 实时吞吐**（TUN 接口累计字节两次采样的差值，近 15 分钟；没有历史样本时显示「暂无采样」）、近期活动终端、无线与 LAN、底层链路/策略路由/策略规则状态、系统资源、最近一条 `mtun:` 日志；仅在页面可见时每 5 秒轮询 |
+| 网络概览 | 设备型号与运行时间、WAN IPv4/IPv6、CPU 与内存、LAN 网关、隧道运行状态与累计流量、**MTUN 实时吞吐**（后端每秒采样 TUN 接口累计字节并保留近 15 分钟 1 秒粒度历史（900 点），刷新页面后由 `/api/rates` 取回；没有历史样本时显示「暂无采样」）、近期活动终端、无线与 LAN、底层链路/策略路由/策略规则状态、系统资源、最近一条 `mtun:` 日志；仅在页面可见时每 5 秒轮询 |
 | 网络终端 | 合并 `/tmp/dhcp.leases` 与 `/proc/net/arp`，列出主机名、IP、MAC、近期活动状态与租约剩余；支持全部/近期活动/未活动筛选、搜索与终端详情弹窗；15 秒轮询 |
 | 网络与无线 | 有线网络：主机名、LAN IP/掩码、DHCP 起始偏移与数量、上游 DNS（写 UCI 后重载，LAN 变更前二次确认）；无线配置：2.4G / 5G 各自的启用开关、SSID、新密码（留空保留现有密钥）、信道、频宽、发射功率，后端校验后 `uci commit wireless` + `wifi reload` |
-| MTUN 隧道 | 顶部状态卡集中展示运行状态/运行时间、底层链路/策略路由/策略规则健康、远端服务器/接口/地址/MTU；实时吞吐曲线（TUN 字节差）与接收/发送累计；启动/停止/重启服务、重建路由与检查连接（服务器 IP、出口 IP、路由、策略，出口直连会给出警告，结果单独成卡）；隧道参数按远端连接/隧道接口/策略路由分组编辑（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口，留空密钥不修改，生成新 PSK 保存前不生效）；运行计数按接口统计（接收/发送对照）、隧道进程、系统 UDP 三块展示，非零错误/丢弃计数以告警色标出；页面可见时每 5 秒轮询状态 |
+| MTUN 隧道 | 顶部状态卡集中展示运行状态/运行时间、底层链路/策略路由/策略规则健康、远端服务器/接口/地址/MTU；实时吞吐曲线（1 秒粒度 TUN 字节差，近 15 分钟）与接收/发送累计；启动/停止/重启服务、重建路由与检查连接（服务器 IP、出口 IP、路由、策略，出口直连会给出警告，结果单独成卡）；隧道参数按远端连接/隧道接口/策略路由分组编辑（SERVER、KEY、TUN、ADDR、MTU、SO_MARK、LAN 接口，留空密钥不修改，生成新 PSK 保存前不生效）；运行计数按接口统计（接收/发送对照）、隧道进程、系统 UDP 三块展示，非零错误/丢弃计数以告警色标出；页面可见时每 5 秒轮询状态 |
 | 系统日志 | `logread` 实时查看（100/200/500 行）、按级别筛选、关键字搜索（在现有接口执行） |
 | 系统设置 | 设备信息（型号/固件/内核/架构/CPU 核数/内存/Overlay/运行时间/管理地址）；修改 root 密码（同步 SSH 与 Web）；系统维护（重启设备、重新连接 WAN、重载防火墙、重启 dnsmasq、重载网络、重启 MTUN）；退出管理会话；主题切换 |
 
@@ -277,12 +277,12 @@ ssh root@192.168.77.1 '
 
 - **默认只监听 :80 且只允许私网/环回来源**（`192.168.0.0/16`、`10/8`、`172.16/12`、`fc00::/7`、链路本地、`127/8`），公网来源直接 403；需要改端口用 `mtun web -listen`。
 - **鉴权**：`/etc/shadow` 里的 SHA-512 crypt 哈希在进程内校验（`go-crypt`，不再依赖 shell 的 `mkpasswd`）；登录成功发 `mtunweb` 会话 Cookie（`HttpOnly; SameSite=Strict`，12 小时滑动过期）；所有非 GET 接口要求 `X-CSRF-Token` 头与会话绑定；同一 IP 连续失败 5 次锁定 60 秒并叠加 400 ms 延迟；改密码后踢掉其它会话。
-- **界面**：沿用 HomeLab OS 的既有视觉（源码在 `webui-src/`，MIT，见 `webui-src/NOTICE.txt`）：固定顶栏 + 50px 图标侧栏 + 328px 粘性详情栏，卡片用 1px 发丝边框与统一圆角；深/浅色两套主题令牌；移动端为底部主导航与玻璃顶栏，412px 与 320px 下均无横向滚动。状态先行：概览把线路、隧道、吞吐与策略状态放在首屏；速率曲线只画真实采样（TUN 累计字节差），没有历史样本时显示「暂无采样」，拿不到的数据一律显示横杠，不伪造 WAN 速率或逐设备流量。
+- **界面**：沿用 HomeLab OS 的既有视觉（源码在 `webui-src/`，MIT，见 `webui-src/NOTICE.txt`）：固定顶栏 + 50px 图标侧栏 + 328px 粘性详情栏，卡片用 1px 发丝边框与统一圆角；深/浅色两套主题令牌；移动端为底部主导航与玻璃顶栏，412px 与 320px 下均无横向滚动。状态先行：概览把线路、隧道、吞吐与策略状态放在首屏；速率曲线只画真实采样（TUN 累计字节差，后端每秒采样 1 次、保留近 15 分钟，刷新不丢历史），没有历史样本时显示「暂无采样」，拿不到的数据一律显示横杠，不伪造 WAN 速率或逐设备流量。
 - **前端无外部依赖、无内联脚本**：`webui/` 只有 `index.html + app.css + theme.js + app.js + favicon.svg` 五个白名单文件，由 `webui-src/`（Preact + Tailwind，源码独立保存）构建后用 `webui-src/tools/package.py` 生成；产物不含外部 CDN/字体/图片，也不含演示数据与模拟接口（打包脚本与 `go test` 都会校验），响应头带严格 CSP（`default-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`。
 - **为小闪存瘦身**：不用 `net/http`，换成自写的极简 HTTP/1.1 服务端（`httpsrv.go`：请求行/头部上限、Content-Length 上限 64 KB、超时、keep-alive、HEAD、100-continue、panic 恢复）；JSON 用 `jsonmini.go` 替代 `encoding/json`；出口探测走裸 TCP 的 HTTP/1.1 GET（`dnsmini.go` 附带 A/AAAA 的 UDP 存根解析）。这样 mipsle 二进制从「直接引 net/http + encoding/json」的 8.9 MB 降到约 **4.13 MB**（含本套控制台），启动后常驻 RSS 约 8 MB。
-- **控制台不给隧道添乱**：`/api/status` 的 `uci` / `ubus` / `ip` / `logread` 输出按 argv 做 TTL 缓存（配置类 5 分钟，动态路由/接口/日志 15 秒；保存配置或执行操作后立即清空），直接读 `procfs/sysfs` 的小文件（CPU/内存/接口计数等）仍每次现读。真机实测：概览页 5 秒轮询时，单次状态请求 CPU 从约 **500 ms** 降到约 **200 ms**（`mtun web` 进程单核占用约 10% → 4.4%）；netup 看门狗由 3 秒改为 10 秒一次。
+- **控制台不给隧道添乱**：`/api/status` 的 `uci` / `ubus` / `ip` / `logread` 输出按 argv 做 TTL 缓存（配置类 5 分钟，动态路由/接口/日志 15 秒；保存配置或执行操作后立即清空），直接读 `procfs/sysfs` 的小文件（CPU/内存/接口计数等）仍每次现读。真机实测：概览页 5 秒轮询时，单次状态请求 CPU 从约 **500 ms** 降到约 **200 ms**（`mtun web` 进程单核占用约 10% → 4.4%）；netup 看门狗由 3 秒改为 10 秒一次。吞吐历史由 `mtun web` 内的采样 goroutine 每秒读取两个 TUN sysfs 计数器维护（真机实测常驻额外 CPU 约 **0.2%** 单核），页面仍每 5 秒增量拉取 `/api/rates`（约 5 ms CPU/次），把曲线密度从 5 秒提升到 1 秒且刷新后可直接看到历史；没有直接把 `/api/status` 提到 1 秒轮询（其单次约 77 ms CPU）。
 - **UDP 缓冲**：设备 `/etc/sysctl.conf`（固件已内置）与 VPS 端 `/etc/sysctl.d/90-mtun.conf`（`install.sh` 写入）把 `net.core.rmem_max`/`wmem_max` 提升到 1 MB / 4 MB。设备默认仅 180 KB，`mtun` 申请的 1 MB 缓冲会被内核截断；实测约 5 Mbps 下载时 `Udp6RcvbufErrors` 每 15 秒增长 **373–1044**（约 4–10% 入包被丢），提升后同负载下为 **0**。
-- **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET|POST /api/wireless`（读取 2.4G/5G 频段并保存 SSID/密码/启停/信道/频宽/发射功率，校验后 `uci commit wireless` + `/sbin/wifi reload`）、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。
+- **接口**（全部 JSON，除静态资源外均需会话）：`GET /api/auth`、`POST /api/login`、`POST /api/logout`、`GET /api/status`、`GET /api/rates?since=`（1 秒粒度吞吐历史/增量）、`GET|POST /api/tunnel`、`POST /api/tunnel/action`（`genkey`/`test`/`start`/`restart`/`stop`/`netup`）、`GET|POST /api/network`、`GET|POST /api/wireless`（读取 2.4G/5G 频段并保存 SSID/密码/启停/信道/频宽/发射功率，校验后 `uci commit wireless` + `/sbin/wifi reload`）、`GET /api/clients`、`GET /api/logs?lines=&q=`、`POST /api/system/password`、`POST /api/system/action`（`reboot`/`restart_wan`/`reload_firewall`/`restart_dnsmasq`/`reload_network`/`restart_mtun`）。
 - **单二进制内嵌**：`webui/` 改完重新 `go build` 即生效。前端源码在 `webui-src/`：`npm ci` → `npm run typecheck` → `npm run build:production` → `python tools/package.py`（预览构建 `npm run build:preview` 只用于本地浏览器测试，产物在 `dist-demo/`，不会进 `webui/`）。`go test ./...` 覆盖配置校验、登录/CSRF/锁定、改密、网络保存、无线读取/保存与校验、客户端/日志、静态资源头与产物纯净度、mini HTTP/JSON/DNS 等。
 - **未配置隧道时**：页面正常可用，顶部状态显示「隧道 未配置」，隧道页提示填写 SERVER 与 KEY（占位符不会被当成有效配置）。
 
@@ -421,6 +421,7 @@ mtun/
 ├── platform_other.go       非 Linux 桩（仅用于本机 go test / genkey）
 ├── web.go                  Web 控制台后端：登录/会话、配置、状态、探测、网络/客户端/日志/系统接口
 ├── webcache.go             控制台命令输出的 TTL 缓存（配置 5 分钟 / 动态 15 秒）
+├── web_rates.go            吞吐历史每秒采样（TUN sysfs 计数器，15 分钟环形缓冲）与 /api/rates
 ├── wifi.go                 Web 控制台无线接口：读取 UCI 频段/SSID/密码、保存并 wifi reload
 ├── httpsrv.go              极简 HTTP/1.1 服务端（替代 net/http，省 1 MB+）
 ├── jsonmini.go             极简 JSON 编解码（替代 encoding/json）

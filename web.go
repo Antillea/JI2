@@ -72,10 +72,12 @@ type webApp struct {
 	procMu   sync.Mutex
 	procPrev procCPUSample
 	procHave bool
+
+	rates *rateSampler
 }
 
 func newWebApp() *webApp {
-	return &webApp{
+	a := &webApp{
 		confPath:    "/etc/mtun.conf",
 		shadowPath:  "/etc/shadow",
 		leasesPath:  "/tmp/dhcp.leases",
@@ -91,6 +93,8 @@ func newWebApp() *webApp {
 		reloadDelay: 1200 * time.Millisecond,
 		cache:       newWebCache(),
 	}
+	a.rates = newRateSampler(a)
+	return a
 }
 
 func execRun(ctx context.Context, name string, args ...string) (string, error) {
@@ -2119,6 +2123,7 @@ func (a *webApp) routes() webHandler {
 	mux.handle("POST", "/api/login", a.handleLogin)
 	mux.handle("POST", "/api/logout", a.guard(a.handleLogout))
 	mux.handle("GET", "/api/status", a.guard(a.handleStatus))
+	mux.handle("GET", "/api/rates", a.guard(a.handleRates))
 	mux.handle("GET", "/api/tunnel", a.guard(a.handleTunnelGet))
 	mux.handle("POST", "/api/tunnel", a.guard(a.handleTunnelSave))
 	mux.handle("POST", "/api/tunnel/action", a.guard(a.handleTunnelAction))
@@ -2143,6 +2148,7 @@ func runWeb(args []string) {
 	a := newWebApp()
 	a.confPath = *conf
 	a.shadowPath = *shadow
+	go a.rates.run()
 
 	log.Printf("mtun: web console listening on %s", *listen)
 	if err := serveWeb(*listen, a.routes()); err != nil {

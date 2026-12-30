@@ -1,5 +1,5 @@
 /** Same-origin JI2 API at 1f3f90e; no auth data persists outside this instance. */
-import type {Api,Client,StatusPayload,NetworkPayload,NetworkForm,WirelessPayload,RadioForm,TunnelPayload,TunnelForm,LogsPayload,WriteReply,TunnelAction,SystemAction} from "./wire";
+import type {Api,Client,StatusPayload,NetworkPayload,NetworkForm,WirelessPayload,RadioForm,TunnelPayload,TunnelForm,LogsPayload,WriteReply,TunnelAction,SystemAction,RatesPayload} from "./wire";
 export class ApiError extends Error{constructor(message:string,readonly status:number){super(message);this.name="ApiError"}}
 export class JI2Api implements Api{
  #csrf="";
@@ -24,6 +24,7 @@ export class JI2Api implements Api{
  async login(password:string){const r=await this.request<{ok?:boolean;csrf?:string}>("/api/login",{body:{password},auth:false});if(!r.ok||typeof r.csrf!=="string"||!r.csrf)throw new ApiError("登录未确认",401);this.#csrf=r.csrf;return {ok:true}}
  async logout(){const r=await this.request<WriteReply>("/api/logout",{body:{}});if(r.ok!==false)this.#csrf="";return r}
  status(signal?:AbortSignal){return this.request<StatusPayload>("/api/status",{signal})}
+ rates(since:number,signal?:AbortSignal){const q=Number.isFinite(since)&&since>0?"?since="+Math.floor(since):"";return this.request<RatesPayload>("/api/rates"+q,{signal})}
  clients(signal?:AbortSignal){return this.request<{clients?:Client[]}>("/api/clients",{signal})}
  network(signal?:AbortSignal){return this.request<NetworkPayload>("/api/network",{signal})}
  async wireless(signal?:AbortSignal){const r=await this.request<WirelessPayload>("/api/wireless",{signal});return {...r,radios:r.radios?.map(({key:_key,...item})=>item)}}

@@ -29,7 +29,6 @@ export interface TopTabItem {
 
 interface UniFiShellProps {
   preview?: boolean;
-  summary?: string;
   activeModule: V5Module;
   onSelectModule: (mod: V5Module) => void;
   tabs: TopTabItem[];
@@ -77,7 +76,6 @@ function HalfMoonIcon({ size = 15 }: { size?: number }) {
 
 export function JI2Shell({
   preview = false,
-  summary,
   activeModule,
   onSelectModule,
   tabs,
@@ -194,7 +192,7 @@ export function JI2Shell({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 pr-3">
-          <span className="mr-1 hidden text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)] sm:inline">{preview?"示例数据":summary}</span>
+          {preview&&<span className="mr-1 hidden text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)] sm:inline">示例数据</span>}
           <button type="button" onClick={onSearchGo} title="搜索页面" aria-label="搜索页面" className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--u5-ink-2)] transition-colors hover:bg-[var(--u5-hover)]"><IconSearch size={16} /></button>
 
           <button
